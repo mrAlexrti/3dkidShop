@@ -8,6 +8,7 @@ import { devConnection, localAppConnection, localMarker, neonDev, prismaDevUrl }
 import { assertLocalTooling, resolveEnvironment, verifyDevelopmentIdentity } from "../../src/lib/environment.mjs";
 
 const production = "postgresql://app_3dkid:synthetic@ep-jolly-cell-ai0scrqk.c-4.us-east-1.aws.neon.tech/neondb?sslmode=require";
+const productionEu = "postgresql://app_3dkid:synthetic@ep-super-shape-bh0l79ak.c-10.eu-central-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require";
 const sample = "postgresql://app_3dkid:synthetic@" + neonDev.pooled + "/neondb?sslmode=require";
 const owner = "postgresql://neondb_owner:synthetic@" + neonDev.direct + "/neondb?sslmode=verify-full";
 const neon = prismaDevUrl(devConnection(sample, "app"), "C:\\synthetic\\ca.pem");
@@ -67,6 +68,13 @@ const matrix = [
   ["10 valid Neon DEV", neonEnv, "neon"],
   ["11 valid disposable DB", localEnv, "local"],
   ["12 DEV with Production hostname", { ...neonEnv, DATABASE_URL: production }, /DATABASE_TARGET_REJECTED/],
+  ["Frankfurt Production normal hosted Prisma datasource", { ...hosted, DATABASE_URL: productionEu }, "ordinary"],
+  ["Frankfurt Production normal unflagged Prisma datasource", { ...ordinary, DATABASE_URL: productionEu }, "ordinary"],
+  ["Frankfurt is not a DEV datasource", { ...neonEnv, DATABASE_URL: productionEu }, /DATABASE_TARGET_REJECTED/],
+  ["Frankfurt is not a disposable datasource", { ...localEnv, DATABASE_URL: productionEu }, /LOCAL_TARGET_REJECTED/],
+  ["Frankfurt is not an isolated Preview datasource", { ...preview, DEV_DATABASE_APP_URL: productionEu }, /DATABASE_TARGET_REJECTED/],
+  ["Virginia is not an isolated Preview datasource", { ...preview, DEV_DATABASE_APP_URL: production }, /DATABASE_TARGET_REJECTED/],
+  ["Virginia is not a disposable datasource", { ...localEnv, DATABASE_URL: production }, /LOCAL_TARGET_REJECTED/],
   ["13 DEV with unknown hostname", { ...neonEnv, DATABASE_URL: neon.replace(neonDev.pooled, "unknown.example.test") }, /DATABASE_TARGET_REJECTED/],
   ["14 DEV with incorrect marker", localEnv, /RUNTIME_IDENTITY_UNVERIFIED/, "wrong-marker"],
   ["ordinary without DATABASE_URL during build", { NODE_ENV: "production" }, "ordinary"],
@@ -92,7 +100,7 @@ for (const [name, env, expected, marker] of matrix) {
     assert.equal(selected.kind, expected);
     if (expected === "ordinary") {
       assert.equal(selected.datasourceUrl, undefined);
-      if (env.DATABASE_URL) assert.equal(env.DATABASE_URL, production);
+      if (env.DATABASE_URL) assert.ok([production, productionEu].includes(env.DATABASE_URL));
       if (env.ONLINE_PAYMENT_MODE) assert.equal(env.ONLINE_PAYMENT_MODE, "live");
     }
     if (expected === "preview") assert.equal(new URL(selected.datasourceUrl).hostname, neonDev.pooled);
