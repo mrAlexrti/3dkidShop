@@ -9,8 +9,10 @@ import { useLangStore } from "@/store/lang-store";
 import { cn } from "@/lib/utils";
 
 type Suggestion = { id: string; slug: string; name: string; image: string };
-type Result = { key: string; products: Suggestion[] };
+type Result = { key: string; products: Suggestion[]; expiresAt: number };
 const EMPTY_SUGGESTIONS: Suggestion[] = [];
+const RESULT_TTL_MS = 10_000;
+const RESULT_CACHE_LIMIT = 8;
 
 function Thumbnail({ src }: { src: string }) {
   const [failed, setFailed] = useState(false);
@@ -41,7 +43,7 @@ export function ProductSearchInput({ id, value, onValueChange, placeholder, labe
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const [result, setResult] = useState<Result | null>(null);
-  const lastResult = useRef<Result | null>(null);
+  const recent = useRef(new Map<string, Result>());
   const [loadingKey, setLoadingKey] = useState("");
   const [errorKey, setErrorKey] = useState("");
   const products = result?.key === queryKey ? result.products : EMPTY_SUGGESTIONS;
@@ -50,7 +52,16 @@ export function ProductSearchInput({ id, value, onValueChange, placeholder, labe
   const failed = expanded && errorKey === queryKey;
 
   useEffect(() => {
-    if (!open || !eligible || lastResult.current?.key === queryKey) return;
+    if (!open || !eligible) return;
+    const remembered = recent.current.get(queryKey);
+    if (remembered && remembered.expiresAt > performance.now()) {
+      setResult(remembered);
+      setLoadingKey("");
+      setErrorKey("");
+      return;
+    }
+    recent.current.delete(queryKey);
+    setResult(previous => previous?.key === queryKey ? null : previous);
     const controller = new AbortController();
     setLoadingKey(queryKey);
     setErrorKey("");
@@ -61,8 +72,13 @@ export function ProductSearchInput({ id, value, onValueChange, placeholder, labe
         if (!response.ok) throw new Error("Suggestion request failed");
         const data = await response.json() as { products: Suggestion[] };
         if (controller.signal.aborted) return;
-        const next = { key: queryKey, products: [...new Map(data.products.map((product) => [product.id, product])).values()].slice(0, 6) };
-        lastResult.current = next;
+        const next = { key: queryKey, products: [...new Map(data.products.map((product) => [product.id, product])).values()].slice(0, 6),
+          expiresAt: performance.now() + RESULT_TTL_MS };
+        if (recent.current.size >= RESULT_CACHE_LIMIT) {
+          const oldest = recent.current.keys().next().value;
+          if (oldest !== undefined) recent.current.delete(oldest);
+        }
+        recent.current.set(queryKey, next);
         setResult(next);
       } catch {
         if (!controller.signal.aborted) setErrorKey(queryKey);
@@ -106,7 +122,7 @@ export function ProductSearchInput({ id, value, onValueChange, placeholder, labe
         const next = event.target.value;
         setOwnValue(next); onValueChange?.(next); setActive(-1);
         setOpen(next.trim().length >= 2 && next.trim().length <= 80);
-        if (!next.trim()) { lastResult.current = null; setResult(null); }
+        if (!next.trim()) setResult(null);
       }}
       onFocus={() => setOpen(eligible)}
       onBlur={(event) => {

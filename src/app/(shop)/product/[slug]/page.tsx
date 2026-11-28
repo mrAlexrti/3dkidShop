@@ -1,6 +1,6 @@
 import { getSizeVariants } from "@/lib/product-variants";
 import { productOffer, publicConfiguration } from "@/lib/product-configuration";
-import { publicProductInclude } from "@/lib/catalog-products";
+import { productCardSelect, publicProductInclude } from "@/lib/product-query";
 import { prisma } from "@/lib/prisma";
 import { notFound, permanentRedirect } from "next/navigation";
 import { cache } from "react";
@@ -31,17 +31,24 @@ const getProduct = cache(async (rawSlug: string) => {
     notFound();
   }
   const include = { ...publicProductInclude, attributes: true, category: true };
-  const product = await prisma.$transaction(async (tx) => {
+  const { product, related } = await prisma.$transaction(async (tx) => {
     const exact = await tx.product.findUnique({ where: { slug }, include });
-    if (exact) return exact.isActive ? exact : null;
-    const matches = await tx.product.findMany({ where: { slug: { equals: slug, mode: "insensitive" }, isActive: true }, include, take: 2 });
-    return matches.length === 1 ? matches[0] : null;
+    if (!exact) {
+      const matches = await tx.product.findMany({ where: { slug: { equals: slug, mode: "insensitive" }, isActive: true }, include, take: 2 });
+      return { product: matches.length === 1 ? matches[0] : null, related: [] };
+    }
+    if (!exact.isActive) return { product: null, related: [] };
+    const related = await tx.product.findMany({
+      where: { categoryId: exact.categoryId, id: { not: exact.id }, isActive: true },
+      select: productCardSelect, take: 4,
+    });
+    return { product: exact, related };
   }, { isolationLevel: "RepeatableRead" });
   if (!product) notFound();
   if (product.slug !== slug) permanentRedirect(productPath(product.slug));
   const configuration = publicConfiguration(product);
   const images = product.images.filter(image => !image.colorValueId || configuration.values.some(value => value.kind === "COLOR" && value.id === image.colorValueId));
-  return { product, configuration, images };
+  return { product, configuration, images, related };
 });
 
 export const dynamic = "force-dynamic";
@@ -66,21 +73,11 @@ export default async function ProductPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const [{ product, configuration, images }, locale, content] = await Promise.all([getProduct(slug), getLocale(), getStorefrontContent()]);
+  const [{ product, configuration, images, related }, locale, content] = await Promise.all([getProduct(slug), getLocale(), getStorefrontContent()]);
   const productName = getProductName(product, locale);
   const productDescription = getProductDescription(product, locale);
   const t = translations[locale];
   const categoryName = getCategoryName(product.category, locale);
-
-  const related = await prisma.$transaction((tx) => tx.product.findMany({
-    where: {
-      categoryId: product.categoryId,
-      id: { not: product.id },
-      isActive: true,
-    },
-    include: publicProductInclude,
-    take: 4,
-  }), { isolationLevel: "RepeatableRead" });
 
   return (
     <div className="sf-product-page container-shop py-10">
@@ -137,20 +134,23 @@ export default async function ProductPage({
       </ProductSelectionProvider>
       <RelatedProducts
         title={t.product.related}
-        products={related.map((p) => ({
-          id: p.id,
-          slug: p.slug,
-          name: p.name,
-          nameEn: p.nameEn,
-          hoverGifUrl: p.hoverGifUrl,
-          price: productOffer(p).price,
-          image: p.images[0]?.url ?? "/images/placeholder.svg",
-          images: p.images.map(({ id, url, alt }) => ({ id, url, alt })),
-          isNew: p.isNew,
-          hasOptions: productOffer(p).hasOptions,
-          hasColorOptions: productOffer(p).hasColorOptions,
-          isOrderable: productOffer(p).isOrderable,
-        }))}
+        products={related.map((p) => {
+          const { price, hasOptions, hasColorOptions, isOrderable } = productOffer(p);
+          return {
+            id: p.id,
+            slug: p.slug,
+            name: p.name,
+            nameEn: p.nameEn,
+            hoverGifUrl: p.hoverGifUrl,
+            price,
+            image: p.images[0]?.url ?? "/images/placeholder.svg",
+            images: p.images.map(({ id, url, alt }) => ({ id, url, alt })),
+            isNew: p.isNew,
+            hasOptions,
+            hasColorOptions,
+            isOrderable,
+          };
+        })}
       />
     </div>
   );

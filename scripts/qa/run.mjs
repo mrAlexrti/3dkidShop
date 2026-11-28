@@ -11,12 +11,20 @@ import { cases, external, knownPriorities } from "./cases.mjs";
 const { values } = parseArgs({ options: {
   area: { type: "string", multiple: true }, id: { type: "string", multiple: true },
   failed: { type: "boolean" }, list: { type: "boolean" },
+  "perf-label": { type: "string" },
+  "perf-reuse-build": { type: "boolean" },
 } });
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const reports = join(root, "coverage", "qa-auto-01");
 const latest = join(reports, "latest.json");
 const areas = values.area ?? [];
 const ids = values.id ?? [];
+const perfLabel = values["perf-label"];
+if (perfLabel) {
+  assert.match(perfLabel, /^[a-z0-9-]{1,24}$/);
+  assert.ok(!areas.length && !ids.length && !values.failed, "Use --perf-label on its own.");
+  ids.push("PERF-01A", "PERF-01B");
+}
 assert.ok(areas.every(area => cases.some(row => row.area === area)), "Use --list for valid QA areas.");
 assert.ok(ids.every(id => cases.some(row => row.id === id)), "Use --list for valid QA IDs.");
 if (values.list) {
@@ -55,6 +63,11 @@ const fixtureCases = selected.filter(row => row.group === "fixture").map(row => 
 const childArgs = ["scripts/rehearse-batch19-customer-account.mjs", "--commerce-regression", "--ux07", "--seo01", "--brand01a",
   `--qa-run=${run}`, `--qa-stages=${stages.join(",")}`, `--qa-cases=${browserCases.join(",")}`, `--qa-fixtures=${fixtureCases.join(",")}`];
 if (!stages.includes("browser") && !browserCases.length) childArgs.push("--database-only");
+if (perfLabel) childArgs.push(`--perf-label=${perfLabel}`);
+if (values["perf-reuse-build"]) {
+  assert.ok(perfLabel, "--perf-reuse-build requires a performance label.");
+  childArgs.push("--reuse-build");
+}
 const started = new Date().toISOString();
 console.log(`QA ${run}. Selected ${selected.length} scenarios from ${stages.join(", ")}.`);
 const child = spawn(process.execPath, childArgs, {

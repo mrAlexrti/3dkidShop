@@ -3,6 +3,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import bcrypt from "bcryptjs";
+import { profileNavigation } from "../perf/browser.mjs";
 
 const pass = (actual, measurements) => ({ status: "PASS", actual, measurements });
 const known = (actual) => ({ status: "KNOWN FAIL", actual });
@@ -10,7 +11,7 @@ const password = "Local-fixture-customer-42!";
 const cookieName = "3dkid.customer.session";
 
 export async function runCase(id, browser) {
-  const { db, origin, go, viewport, send, evaluate, until, fill, submit, textIncludes, path, signIn, accountCookie, request, blockCartReads } = browser;
+  const { db, origin, go, viewport, send, evaluate, until, fill, submit, textIncludes, path, signIn, accountCookie, request, blockCartReads, perfSize } = browser;
   const input = (name) => `main input[name="${name}"]`;
   const read = (selector, prop) => evaluate(`document.querySelector(${JSON.stringify(selector)})?.[${JSON.stringify(prop)}]`);
   const click = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
@@ -324,6 +325,18 @@ export async function runCase(id, browser) {
   }
 
   if (id === "PERF-01A" || id === "PERF-01B") {
+    if (perfSize) {
+      const signedIn = id === "PERF-01B";
+      await localized(signedIn ? 390 : 1280, signedIn ? "ua" : "en");
+      if (signedIn) await auth(`browse-${perfSize}`);
+      await go("/");
+      await submit('form.sf-home-search[action="/catalog"]');
+      await path("/catalog");
+      await waitFor(".sf-product-card");
+      const homeToCatalog = await evaluate("performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd");
+      const measurements = { homeToCatalog, ...await profileNavigation({ size: perfSize, signedIn, evaluate, go, fill, submit, until }) };
+      return pass("Repeated browser journeys with rendered-content readiness.", measurements);
+    }
     await localized(1280, "en");
     if (id === "PERF-01B") await auth("browse");
     await go("/");
@@ -351,6 +364,15 @@ export async function runCase(id, browser) {
       await fill("#catalog-product-search", "Cat");
       await waitFor('[role=listbox] a[href="/product/qa-cat"]');
     });
+    await fill("#catalog-product-search", "Col");
+    await waitFor('[role=listbox] a[href="/product/qa-colors"]');
+    const suggestionRequests = () => evaluate("performance.getEntriesByType('resource').filter(entry => new URL(entry.name).pathname === '/api/products/suggestions').length");
+    const beforeRepeat = await suggestionRequests();
+    await timed("repeatSuggestion", async () => {
+      await fill("#catalog-product-search", "Cat");
+      await waitFor('[role=listbox] a[href="/product/qa-cat"]');
+    });
+    assert.equal(await suggestionRequests(), beforeRepeat, "A recent suggestion term reuses its localized results without another request");
     await timed("searchResults", async () => {
       await submit("form[role=search]");
       await until(() => evaluate("new URLSearchParams(location.search).get('q') === 'Cat'"), "search query");

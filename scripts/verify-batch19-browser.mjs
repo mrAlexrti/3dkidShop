@@ -20,11 +20,13 @@ assert.equal(readFileSync(join(directory, "qa-marker"), "utf8"), process.env.BAT
 const db = new PrismaClient({ datasourceUrl: dbUrl.href });
 const qaRun = process.argv.find(arg => arg.startsWith("--qa-run="))?.slice(9);
 const qaCase = process.argv.find(arg => arg.startsWith("--qa-case="))?.slice(10);
+const perfSize = Number(process.argv.find(arg => arg.startsWith("--perf-size="))?.slice(12) ?? 0);
+assert.ok(!perfSize || ([7, 100, 500, 1000].includes(perfSize) && /^PERF-01[AB]$/.test(qaCase ?? "")));
 assert.ok(!qaRun || /^[a-f0-9-]{36}$/.test(qaRun), "Invalid QA run identifier");
 assert.ok(!qaCase || (qaRun && /^[A-Z0-9-]+$/.test(qaCase)), "Invalid QA browser case identifier");
 const trace = [];
 let saveDiagnostic;
-const profile = join(directory, qaCase ? `edge-${qaCase}` : "edge");
+const profile = join(directory, qaCase ? `edge-${qaCase}${perfSize ? "-" + perfSize : ""}` : "edge");
 const browser = spawn(process.env.BATCH19_EDGE || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", [
   "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
   "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank",
@@ -47,7 +49,7 @@ async function until(test, description) {
   for (let i = 0; i < 110; i++) {
     const result = await test();
     if (result) return result;
-    await pause(90);
+    await pause(perfSize ? 15 : 90);
   }
   throw new Error("Timed out waiting for " + description);
 }
@@ -86,7 +88,7 @@ try {
   };
   if (qaRun) {
     saveDiagnostic = async (id = qaCase ?? "browser") => {
-      const base = join("coverage", "qa-auto-01", qaRun, id);
+      const base = join("coverage", "qa-auto-01", qaRun, perfSize ? `${id}-${perfSize}` : id);
       mkdirSync(base, { recursive: true });
       writeFileSync(join(base, "trace.json"), JSON.stringify({ context: browserContext, events: trace }, null, 2));
       const { data } = await send("Page.captureScreenshot", { format: "png" });
@@ -1322,11 +1324,12 @@ try {
 
   if (qaCase) {
     const outcome = await runCase(qaCase, { db, origin, go, viewport, send, evaluate, until, fill, submit,
-      textIncludes, path, signIn, accountCookie, request, blockCartReads: value => { denyCartRead = value; } });
+      textIncludes, path, signIn, accountCookie, request, perfSize, blockCartReads: value => { denyCartRead = value; } });
     assert.equal(interceptionFailure, undefined);
     assert.deepEqual(hydrationErrors, []);
     assert.equal(browserException, undefined, "Uncaught browser exception");
     const evidence = outcome.status !== "PASS" || qaCase.startsWith("PERF-") ? await saveDiagnostic() : null;
+    if (perfSize && evidence) writeFileSync(join(evidence, "metrics.json"), JSON.stringify(outcome.measurements, null, 2));
     console.log("QA_RESULT " + JSON.stringify({ id: qaCase, evidence, ...outcome }));
     // The legacy journey also uses shared fixtures. Focused cases have their own browser profile.
   } else {

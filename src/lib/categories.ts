@@ -16,29 +16,22 @@ export type CategoryTreeNode = CategoryTreeChild & {
 
 /** Единственный read-only источник дерева категорий для runtime-компонентов. */
 export const getCategoryTree = cache(async (): Promise<CategoryTreeNode[]> => {
-  return prisma.category.findMany({
-    where: { parentId: null },
-    orderBy: [{ order: "asc" }, { name: "asc" }],
-    select: {
-      id: true,
-      name: true,
-      nameEn: true,
-      slug: true,
-      imageUrl: true,
-      order: true,
-      children: {
-        orderBy: [{ order: "asc" }, { name: "asc" }],
-        select: {
-          id: true,
-          name: true,
-          nameEn: true,
-          slug: true,
-          imageUrl: true,
-          order: true,
-        },
-      },
-    },
+  const rows = await prisma.category.findMany({
+    orderBy: [{ order: "asc" }, { name: "asc" }, { id: "asc" }],
+    select: { id: true, name: true, nameEn: true, slug: true, imageUrl: true, order: true, parentId: true },
   });
+  const roots: CategoryTreeNode[] = [];
+  const children = new Map<string, CategoryTreeChild[]>();
+  for (const { parentId, ...category } of rows) {
+    if (parentId === null) roots.push({ ...category, children: [] });
+    else {
+      const siblings = children.get(parentId);
+      if (siblings) siblings.push(category);
+      else children.set(parentId, [category]);
+    }
+  }
+  for (const root of roots) root.children = children.get(root.id) ?? [];
+  return roots;
 });
 
 export function getCategoryIdsForSlug(tree: CategoryTreeNode[], slug?: string) {

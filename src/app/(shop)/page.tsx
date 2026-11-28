@@ -1,5 +1,5 @@
 import { productOffer } from "@/lib/product-configuration";
-import { publicProductInclude } from "@/lib/catalog-products";
+import { productCardSelect } from "@/lib/product-query";
 import { prisma } from "@/lib/prisma";
 import { FeaturedProducts } from "@/components/home/featured-products";
 import { Benefits } from "@/components/home/benefits";
@@ -20,7 +20,7 @@ export async function generateMetadata() {
 async function getHomeData() {
   return prisma.$transaction((tx) => tx.product.findMany({
     where: { isActive: true },
-    include: publicProductInclude,
+    select: productCardSelect,
     take: 12,
     orderBy: [{ createdAt: "desc" }, { id: "asc" }],
   }), { isolationLevel: "RepeatableRead" });
@@ -35,14 +35,10 @@ export default async function HomePage() {
     name: product.name,
     nameEn: product.nameEn,
     hoverGifUrl: product.hoverGifUrl,
-    price: productOffer(product).price,
-    oldPrice: productOffer(product).oldPrice,
+    ...productOffer(product),
     image: product.images[0]?.url ?? "/images/placeholder.svg",
     images: product.images.map(({ id, url, alt }) => ({ id, url, alt })),
     isNew: product.isNew,
-    hasOptions: productOffer(product).hasOptions,
-    hasColorOptions: productOffer(product).hasColorOptions,
-    isOrderable: productOffer(product).isOrderable,
   });
 
   return (

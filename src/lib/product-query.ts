@@ -30,3 +30,21 @@ export const publicProductInclude = {
   options: { include: { values: { where: { OR: [{ retiredAt: null }, { option: { product: { optionMode: "LEGACY" } } }] } } } },
   variants: { where: { retiredAt: null }, include: availabilityVariantInclude },
 } satisfies Prisma.ProductInclude;
+
+// Card prices use the same offer and manufacturing rules as before. Only the
+// fields needed by that calculation and the gallery card are read here.
+export const productCardSelect = {
+  id: true, slug: true, name: true, nameEn: true, hoverGifUrl: true, isNew: true,
+  price: true, oldPrice: true, optionMode: true, isActive: true, isOrderable: true,
+  images: { ...publicProductInclude.images, select: { id: true, url: true, alt: true } },
+  options: { select: {
+    id: true, kind: true, name: true,
+    values: { ...publicProductInclude.options.include.values,
+      select: { id: true, value: true, valueEn: true, price: true, retiredAt: true, displayPosition: true } },
+  } },
+  variants: { where: publicProductInclude.variants.where, select: {
+    id: true, price: true, isAvailable: true, retiredAt: true,
+    selections: { select: { optionId: true, valueId: true } },
+    filamentGroups: availabilityVariantInclude.filamentGroups,
+  } },
+} satisfies Prisma.ProductSelect;

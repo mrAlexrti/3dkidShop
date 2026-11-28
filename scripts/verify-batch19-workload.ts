@@ -38,6 +38,10 @@ async function verify() {
   assert.equal(second.products[0].id, "work_p25");
   assert.equal(queries - startSecond, firstQueries);
   assert.equal(productOffer(first.products[0]).price, 102);
+  const fullProduct = await db.product.findUniqueOrThrow({ where: { id: first.products[0].id }, include: productQuery.publicProductInclude });
+  assert.deepEqual(productOffer(first.products[0]), productOffer(fullProduct), "Lean card projection preserves the storefront offer");
+  const beyondLastPage = await list(6);
+  assert.deepEqual(beyondLastPage, { total: 100, products: [] }, "Empty price-sorted page preserves the canonical redirect boundary");
   await owner.filament.update({ where: { id: "work_b" }, data: { isAvailable: true } });
   assert.equal(productOffer((await list(1)).products[0]).price, 12);
   assert.equal(await db.customerFavorite.count({ where: { userId: "work_u1" } }), 8);

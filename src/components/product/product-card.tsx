@@ -103,7 +103,7 @@ export function ProductCard({ id, slug, name, nameEn, price, oldPrice, image, im
   return (
     <article className="sf-product-card" {...interaction}>
       <div ref={visual} className="sf-product-visual">
-      <Link className="absolute inset-0 block" href={`/product/${slug}`} aria-label={localizedName} draggable={false} style={{ touchAction: "pan-y pinch-zoom" }}
+      <Link className="absolute inset-0 block" href={`/product/${slug}`} prefetch={false} aria-label={localizedName} draggable={false} style={{ touchAction: "pan-y pinch-zoom" }}
         onPointerDown={(event) => {
           suppressClickUntil.current = 0;
           if (event.pointerType === "touch" || event.pointerType === "pen") touch.current = { x: event.clientX, y: event.clientY };
@@ -137,7 +137,7 @@ export function ProductCard({ id, slug, name, nameEn, price, oldPrice, image, im
       </>}
       </div>
       <div className="sf-product-body">
-        <h3><Link href={`/product/${slug}`}>{localizedName}</Link></h3>
+        <h3><Link href={`/product/${slug}`} prefetch={false}>{localizedName}</Link></h3>
         {!isOrderable && <p className="mt-2 text-xs text-ink/60">{t.product.unavailable}</p>}
         {isOrderable && atLimit && <p className="mt-2 text-xs text-ink/60">{t.cart.reconciliation.limit}</p>}
         <div className="sf-product-bottom">

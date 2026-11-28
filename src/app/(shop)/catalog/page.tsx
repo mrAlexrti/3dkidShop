@@ -126,14 +126,10 @@ export default async function CatalogPage({ searchParams }: CatalogProps) {
           name:     p.name,
           nameEn:   p.nameEn,
           hoverGifUrl: p.hoverGifUrl,
-          price:    productOffer(p).price,
-          oldPrice: productOffer(p).oldPrice,
+          ...productOffer(p),
           image:    p.images[0]?.url ?? "/images/placeholder.svg",
           images: p.images.map(({ id, url, alt }) => ({ id, url, alt })),
           isNew:    p.isNew,
-          hasOptions: productOffer(p).hasOptions,
-          hasColorOptions: productOffer(p).hasColorOptions,
-          isOrderable: productOffer(p).isOrderable,
         }))}
       />
 

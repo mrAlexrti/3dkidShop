@@ -53,6 +53,7 @@ export function CatalogFilters({ categories }: { categories: FilterCategory[] })
     });
     current.delete("page");
     const query = current.toString();
+    if (query === searchParams.toString()) return;
     startTransition(() => router.push(query ? `${pathname}?${query}` : pathname));
   }
 

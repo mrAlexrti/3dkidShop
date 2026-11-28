@@ -12,6 +12,7 @@ import bcrypt from "bcryptjs";
 import { assertLocalTooling } from "../src/lib/environment.mjs";
 import { localMarker } from "../src/lib/dev-target.mjs";
 import { cases, fixtureCommands } from "./qa/cases.mjs";
+import { profileHttp } from "./perf/http.mjs";
 
 assertLocalTooling(process.env);
 const root = process.cwd();
@@ -26,6 +27,8 @@ const qaRun = process.argv.find(arg => arg.startsWith("--qa-run="))?.slice(9);
 const qaStages = process.argv.find(arg => arg.startsWith("--qa-stages="))?.slice(12).split(",") ?? [];
 const qaCases = process.argv.find(arg => arg.startsWith("--qa-cases="))?.slice(11).split(",").filter(Boolean) ?? [];
 const fixtureIds = process.argv.find(arg => arg.startsWith("--qa-fixtures="))?.slice(14).split(",").filter(Boolean) ?? [];
+const perfLabel = process.argv.find(arg => arg.startsWith("--perf-label="))?.slice(13);
+assert.ok(!perfLabel || (qaRun && /^[a-z0-9-]{1,24}$/.test(perfLabel) && qaCases.every(id => /^PERF-01[AB]$/.test(id))));
 assert.ok(!qaRun || /^[a-f0-9-]{36}$/.test(qaRun), "Invalid QA evidence run");
 assert.ok(qaCases.every(id => cases.some(row => row.group === "focused" && row.id === id)), "Invalid browser scenario");
 assert.ok(fixtureIds.every(id => Object.hasOwn(fixtureCommands, id)), "Invalid fixture scenario");
@@ -120,7 +123,7 @@ async function startFaviconStorageMock() {
 try {
   const port = await freePort();
   await run(pg("initdb"), ["-D", data, "-U", owner, "--auth=trust", "--locale=C", "--encoding=UTF8"], { cwd: directory });
-  await run(pg("pg_ctl"), ["-D", data, "-l", join(directory,"postgres.log"), "-o", `-h 127.0.0.1 -p ${port} -c max_connections=25 -c timezone=Europe/Kyiv${cartProfile ? " -c shared_preload_libraries=pg_stat_statements" : ""}`, "-w", "start"], { cwd: directory, stdio: "ignore" });
+  await run(pg("pg_ctl"), ["-D", data, "-l", join(directory,"postgres.log"), "-o", `-h 127.0.0.1 -p ${port} -c max_connections=25 -c timezone=Europe/Kyiv${cartProfile || perfLabel ? " -c shared_preload_libraries=pg_stat_statements" : ""}`, "-w", "start"], { cwd: directory, stdio: "ignore" });
   const connection = ["-X", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-p", String(port), "-U", owner, "-d", "postgres"];
   const sql = (args) => run(pg("psql"), [...connection, ...args]);
   const file = (path, settings = []) => sql([...settings, "-f", resolve(path)]);
@@ -189,7 +192,7 @@ try {
     DELETE FROM public."Category" WHERE id='ux0910_before_category';`]);
   const drift = await run(process.execPath, [prisma, "migrate", "diff", "--from-url", ownerUrl, "--to-schema-datamodel", resolve("prisma/schema.prisma"), "--script"]);
   assert.match(drift, /This is an empty migration/);
-  if (cartProfile) {
+  if (cartProfile || perfLabel) {
     await sql(["-c", "CREATE EXTENSION pg_stat_statements"]);
     env.BATCH19_CART_PROFILE = "1";
   } else delete env.BATCH19_CART_PROFILE;
@@ -279,7 +282,44 @@ try {
   assert.match(oauth.headers.get("cache-control"), /private.*no-store/);
   console.log("PASS canonical OAuth origin and customer auth method, Host and bounded body checks");
   const screenshots = ["--ux06-screenshots", "--ux08-screenshots"].filter(flag => process.argv.includes(flag));
-  for (const id of qaCases) {
+  if (perfLabel) {
+    const results = [];
+    const folder = resolve("coverage", "qa-auto-01", qaRun);
+    const verifiedRuntime = (await run(pg("psql"), ["-X", "-w", "-At", "-h", "127.0.0.1", "-p", String(port),
+      "-U", "app_3dkid", "-d", database, "-c",
+      "SELECT inet_server_addr(), inet_server_port(), current_user, value FROM ops02_guard.identity WHERE singleton"])).trim();
+    assert.equal(verifiedRuntime, `127.0.0.1|${port}|app_3dkid|${localMarker}`);
+    assert.equal(env.OPS02_MODE, "local");
+    const pgPid = Number(readFileSync(join(data, "postmaster.pid"), "utf8").split(/\r?\n/)[0]);
+    writeFileSync(join(folder, "database-target.json"), JSON.stringify({
+      host: "127.0.0.1", port, pid: pgPid, mode: env.OPS02_MODE, role: "app_3dkid", marker: localMarker,
+    }, null, 2));
+    for (const size of [7, 100, 500, 1000]) {
+      if (size > 7) {
+        const seed = readFileSync("scripts/development/seed.sql", "utf8").replaceAll("__PRODUCT_COUNT__", String(size))
+          .replaceAll("__CUSTOMER_PASSWORD_HASH__", env.ADMIN_PASSWORD_HASH).replace("admin@example.test", "perf-dev-admin@example.test");
+        const seedFile = join(directory, "perf-fixtures.sql");
+        writeFileSync(seedFile, seed);
+        await file(seedFile);
+      }
+      await sql(["-c", 'ANALYZE public."Product"; ANALYZE public."ProductVariant"; ANALYZE public."ProductVariantSelection";']);
+      const products = Number((await sql(["-At", "-c", 'SELECT count(*) FROM public."Product"'])).trim());
+      console.log(`PERF ${perfLabel} ${size}: ${products} products`);
+      const http = await profileHttp(origin, sql, size);
+      results.push({ size, products, http });
+      writeFileSync(join(folder, "http.json"), JSON.stringify({ label: perfLabel, results }, null, 2));
+      for (const id of qaCases) {
+        try {
+          console.log(await run(process.execPath, [resolve("scripts/verify-batch19-browser.mjs"),
+            `--qa-run=${qaRun}`, `--qa-case=${id}`, `--perf-size=${size}`]));
+        } catch (error) {
+          console.error(error.message);
+          process.exitCode = 1;
+        }
+      }
+    }
+  }
+  for (const id of perfLabel ? [] : qaCases) {
     try {
       console.log(await run(process.execPath, [resolve("scripts/verify-batch19-browser.mjs"), `--qa-run=${qaRun}`, `--qa-case=${id}`]));
     } catch (error) {
