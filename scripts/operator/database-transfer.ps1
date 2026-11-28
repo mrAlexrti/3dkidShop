@@ -1,10 +1,12 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Prepare','Rehearse','Status','Preflight','Capture','ValidateArchive','Restore','Verify','CutoverReady','PostCutover')]
+    [ValidateSet('Prepare','Rehearse','Status','Preflight','Capture','ValidateArchive','Restore','Verify','CutoverReady','PostCutover',
+        'RecoveryTest','RecoveryPrepare','RecoveryValidateArchive','RecoveryTargetCheck','RecoveryRestore','RecoveryVerify','RecoveryStatus')]
     [string]$Stage,
     [ValidatePattern('^[a-f0-9]{32}$')][string]$RunId,
-    [switch]$ExecuteApproved
+    [switch]$ExecuteApproved,
+    [switch]$TargetComputeConfirmed
 )
 
 Set-StrictMode -Version Latest
@@ -13,6 +15,7 @@ $script:PgBinPath = 'C:\Program Files\PostgreSQL\18\bin'
 $script:ClusterRunning = $false
 $script:ProductionWriteApproved = $false
 $script:AllowRemote = $false
+$script:RecoveryOnly = $false
 $script:RestoreActive = $false
 $script:CredentialCa = $null
 $script:CredentialCaHash = $null
@@ -45,6 +48,13 @@ try {
     . (Join-Path $support 'database-release-core.ps1')
     . (Join-Path $support 'database-release-isolation.ps1')
     . (Join-Path $PSScriptRoot 'database-transfer-core.ps1')
+
+    if ($Stage.StartsWith('Recovery',[StringComparison]::OrdinalIgnoreCase)) {
+        . (Join-Path $PSScriptRoot 'database-transfer-recovery.ps1')
+        Invoke-HistoricalRecovery
+        return
+    }
+    if ($TargetComputeConfirmed) { throw 'OPS03_COMPUTE_FLAG_RECOVERY_ONLY' }
 
     if ($Stage -eq 'Prepare') {
         if ($ExecuteApproved -or $RunId) { throw 'OPS03_PREPARE_ACCEPTS_NO_EXECUTION_PARAMETERS' }
@@ -112,7 +122,7 @@ try {
     $matched = [regex]::Match($_.Exception.Message, '^OPS0[13]_[A-Z0-9_]+$')
     $code = if ($matched.Success) { $matched.Value } else { 'OPS03_OPERATION_FAILED_CHECK_ACCESS_OR_JOURNAL' }
     [Console]::Error.WriteLine($code)
-    if ($Stage -eq 'Rehearse' -and -not $matched.Success) {
+    if (($Stage -eq 'Rehearse' -or $Stage.StartsWith('Recovery')) -and -not $matched.Success) {
         [Console]::Error.WriteLine(('{0} at {1}:{2}' -f $_.Exception.GetType().Name,
             [IO.Path]::GetFileName($_.InvocationInfo.ScriptName),$_.InvocationInfo.ScriptLineNumber))
     }

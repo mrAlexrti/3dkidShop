@@ -28,6 +28,7 @@ function New-Client([string]$Tool, [string[]]$Arguments, $Target, [Security.Secu
         })
         if ($approved.Count -ne 1 -or $Target.Role -cnotin @('neondb_owner','app_3dkid')) { throw 'OPS03_ENDPOINT_REFUSED' }
         $isTarget = $Target.Server -ceq $script:Endpoints.Target.Server
+        if ($script:RecoveryOnly -and -not $isTarget) { throw 'OPS03_RECOVERY_SOURCE_CONNECTION_REFUSED' }
         if (($Target.Role -ceq 'app_3dkid' -and (-not $isTarget -or $Tool -cne 'psql')) -or
             ($Write -and (-not $isTarget -or -not $script:RestoreActive -or $Target.Role -cne 'neondb_owner'))) {
             throw 'OPS03_REMOTE_WRITE_OR_ROLE_REFUSED'
@@ -96,7 +97,7 @@ function Convert-TransferCredential([string]$Value, $Expected, [string]$Role, [s
     }
 }
 
-function Read-TransferCredentials {
+function Read-TransferCredentials([switch]$TargetOnly) {
     try {
         $base = Assert-LocalPath (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) '3dkid-prod-migration')
         $file = Join-Path $base 'database.env'
@@ -117,7 +118,9 @@ function Read-TransferCredentials {
         if ($values.Count -ne 3) { throw 'OPS03_THREE_CREDENTIALS_REQUIRED' }
         $result = @{}
         try {
-            $result['SOURCE_DATABASE_OWNER_URL'] = Convert-TransferCredential $values.SOURCE_DATABASE_OWNER_URL $script:Endpoints.Source 'neondb_owner' $ca
+            if (-not $TargetOnly) {
+                $result['SOURCE_DATABASE_OWNER_URL'] = Convert-TransferCredential $values.SOURCE_DATABASE_OWNER_URL $script:Endpoints.Source 'neondb_owner' $ca
+            }
             $result['TARGET_DATABASE_OWNER_URL'] = Convert-TransferCredential $values.TARGET_DATABASE_OWNER_URL $script:Endpoints.Target 'neondb_owner' $ca
             $result['TARGET_DATABASE_APP_URL'] = Convert-TransferCredential $values.TARGET_DATABASE_APP_URL $script:Endpoints.Target 'app_3dkid' $ca
             $script:CredentialCa = $ca
@@ -216,8 +219,16 @@ SELECT json_build_object(
     if ($contract.unsupportedReplication -or $contract.unsupportedStorage) { throw 'OPS03_REPLICATION_OR_UNLOGGED_OBJECT_REQUIRES_REVIEW' }
     $contract
 }
-function Assert-EmptyTransferTarget($Connection, [switch]$DropPublic) {
+function Assert-EmptyTransferTarget($Connection, [switch]$DropPublic, [string]$HistoricalDefaults = '') {
     $drop = if ($DropPublic) { 'DROP SCHEMA public RESTRICT;' } else { '' }
+    $allowedDependent = ''
+    $defaultCheck = ''
+    if ($HistoricalDefaults) {
+        if ($DropPublic) { throw 'OPS03_HISTORICAL_PUBLIC_SCHEMA_RECREATE_REFUSED' }
+        $defaultsSql = Get-PublicDefaultsSql
+        $allowedDependent = "AND NOT (classid='pg_default_acl'::regclass AND objid IN (SELECT oid FROM pg_default_acl WHERE defaclnamespace=to_regnamespace('public') AND defaclrole=to_regrole('cloud_admin') AND defaclobjtype IN ('r','S')))"
+        $defaultCheck = "OR ($defaultsSql) IS DISTINCT FROM $(Quote-Sql $HistoricalDefaults)::jsonb"
+    }
     $tag = '$ops03$'
     @"
 DO $tag BEGIN
@@ -227,7 +238,8 @@ DO $tag BEGIN
     OR session_user <> current_user OR NOT pg_has_role(current_user,(SELECT datdba FROM pg_database WHERE datname=current_database()),'USAGE')
   THEN RAISE EXCEPTION USING ERRCODE='OT101',MESSAGE='Target identity refused'; END IF;
   IF EXISTS (SELECT FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('public','information_schema'))
-     OR EXISTS (SELECT FROM pg_depend WHERE refclassid='pg_namespace'::regclass AND refobjid=to_regnamespace('public'))
+     OR EXISTS (SELECT FROM pg_depend WHERE refclassid='pg_namespace'::regclass AND refobjid=to_regnamespace('public') $allowedDependent)
+     $defaultCheck
      OR EXISTS (SELECT FROM pg_largeobject_metadata)
      OR EXISTS (SELECT FROM pg_event_trigger)
      OR EXISTS (SELECT FROM pg_publication)
@@ -312,7 +324,7 @@ function Invoke-ArchiveValidation {
     Save-Transfer
 }
 
-function Test-PrivateArchiveRestore($Archive, $Backup) {
+function Test-PrivateArchiveRestore($Archive, $Backup, [switch]$RecordHistoricalDefaults) {
     $runDirectory = $script:RunDirectory
     $oldRunKey = $script:RunKey
     $validationDirectory = Open-PrivateDirectory (Join-Path $runDirectory ('validation-' + [guid]::NewGuid().ToString('N'))) -MustBeNew
@@ -322,6 +334,14 @@ function Test-PrivateArchiveRestore($Archive, $Backup) {
         $script:RunDirectory = $validationDirectory
         $script:RunKey = [guid]::NewGuid().ToString('N')
         $proof = New-RestoredDatabase $backup
+        if ($RecordHistoricalDefaults) {
+            $restored = Get-IsolatedTarget $proof.database
+            $defaultsSql = Get-PublicDefaultsSql
+            $defaults = (Invoke-PgSql $restored $script:LocalSecret "SELECT ($defaultsSql)::text;").Trim()
+            Assert-HistoricalDefaults $defaults
+            $proof | Add-Member -NotePropertyName historicalDefaults -NotePropertyValue $defaults
+            $proof | Add-Member -NotePropertyName historicalApplicationSchema -NotePropertyValue (Get-HistoricalSchemaFingerprint ([pscustomobject]@{ Identity=$restored; Secret=$script:LocalSecret }))
+        }
     } finally {
         $script:RunDirectory = $runDirectory
         $script:RunKey = $oldRunKey
@@ -331,17 +351,24 @@ function Test-PrivateArchiveRestore($Archive, $Backup) {
     $proof
 }
 
-function Restore-TransferArchive($Connection, $Backup) {
+function Restore-TransferArchive($Connection, $Backup, [string]$HistoricalDefaults = '') {
     $archive = Confirm-TransferArchive $Backup
     $data = Join-Path $script:RunDirectory ('restore-' + [guid]::NewGuid().ToString('N') + '.sql')
     $guard = "$data.begin"
     $commit = "$data.end"
+    $tocFile = "$data.toc"
     try {
         # pg_restore renders the pinned archive offline. psql runs the empty-target
         # guard, the restore and COMMIT on one verified connection.
-        [void](Invoke-Client pg_restore @("--file=$data",$archive.Path))
         $createsPublic = $archive.Toc -match '(?m)^\d+;\s+\d+\s+\d+\s+SCHEMA - public\s'
-        [IO.File]::WriteAllText($guard,"BEGIN; " + (Assert-EmptyTransferTarget $Connection -DropPublic:$createsPublic),[Text.UTF8Encoding]::new($false))
+        $render = @("--file=$data")
+        if ($HistoricalDefaults) {
+            $toc = Select-HistoricalRestoreToc $archive.Toc
+            [IO.File]::WriteAllText($tocFile,$toc,[Text.UTF8Encoding]::new($false))
+            $render += "--use-list=$tocFile"
+        }
+        [void](Invoke-Client pg_restore ($render + @($archive.Path)))
+        [IO.File]::WriteAllText($guard,"BEGIN; " + (Assert-EmptyTransferTarget $Connection -DropPublic:$createsPublic -HistoricalDefaults $HistoricalDefaults),[Text.UTF8Encoding]::new($false))
         [IO.File]::WriteAllText($commit,'COMMIT;',[Text.UTF8Encoding]::new($false))
         if ((Get-Sha256 $archive.Path) -cne $Backup.sha256) { throw 'OPS03_ARCHIVE_CHANGED_DURING_RESTORE_PREPARATION' }
         $script:RestoreActive = $true
@@ -350,21 +377,28 @@ function Restore-TransferArchive($Connection, $Backup) {
     } finally {
         $script:RestoreActive = $false
         $script:ProductionWriteApproved = $false
-        foreach ($file in @($data,$commit,$guard)) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
+        foreach ($file in @($data,$commit,$guard,$tocFile)) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
     }
 }
 
-function Confirm-TransferData($Connection, $Backup) {
+function Confirm-TransferData($Connection, $Backup, $HistoricalSummary = $null, [string]$HistoricalApplicationSchema = '') {
     $inventory = Get-DataEvidence $Connection.Identity $Connection.Secret
     if ((Get-SnapshotSignature $inventory.Tables) -cne (Get-SnapshotSignature $Backup.evidence.Tables) -or
         (Get-SnapshotSignature $inventory.Sequences) -cne (Get-SnapshotSignature $Backup.evidence.Sequences)) {
         throw 'OPS03_DATA_OR_SEQUENCE_MISMATCH'
     }
-    if ((Get-SchemaFingerprint $Connection.Identity $Connection.Secret -WithAcl) -cne $Backup.schemaAndAcl) {
-        throw 'OPS03_SCHEMA_OWNERSHIP_OR_ACL_MISMATCH'
+    if ($HistoricalSummary) {
+        if (-not $HistoricalApplicationSchema -or (Get-HistoricalSchemaFingerprint $Connection) -cne $HistoricalApplicationSchema) {
+            throw 'OPS03_RECOVERY_APPLICATION_SCHEMA_OWNERSHIP_OR_ACL_MISMATCH'
+        }
+        Assert-HistoricalTargetContract $Connection $HistoricalSummary
+    } else {
+        if ((Get-SchemaFingerprint $Connection.Identity $Connection.Secret -WithAcl) -cne $Backup.schemaAndAcl) {
+            throw 'OPS03_SCHEMA_OWNERSHIP_OR_ACL_MISMATCH'
+        }
+        if ((Get-ContractSignature (Get-DatabaseContract $Connection) -WithExtensions) -cne
+            (Get-ContractSignature $Backup.contract -WithExtensions)) { throw 'OPS03_RESTORED_DATABASE_CONTRACT_MISMATCH' }
     }
-    if ((Get-ContractSignature (Get-DatabaseContract $Connection) -WithExtensions) -cne
-        (Get-ContractSignature $Backup.contract -WithExtensions)) { throw 'OPS03_RESTORED_DATABASE_CONTRACT_MISMATCH' }
     Assert-ReleaseSchema $Connection
     [pscustomobject]@{ verifiedUtc=[DateTime]::UtcNow.ToString('o'); archiveSha256=$Backup.sha256
         schemaAndAcl='MATCH'; tables=@($inventory.Tables).Count; sequences=@($inventory.Sequences).Count

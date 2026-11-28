@@ -1,6 +1,6 @@
 # OPS-03 — Frankfurt Production database transfer
 
-OPS-03A prepares and rehearses the transfer. OPS-03B authorizes Production database operations, including the writer fence. OPS-03C authorizes the Vercel cutover. Keep the approved application release at `77547bb249ce5e6d7545611789fd32f666753c19` separate from this operator tooling branch. The current deployed SHA remains `aa6ab12587c2345bf73e586860cfffaa18ef1e79`.
+OPS-03A prepared and rehearsed the live transfer path in this document. For the approved historical recovery and its separate cutover gates, use [the OPS-03B runbook](ops-03b-historical-backup-recovery.md). The final OPS-03C candidate includes the OPS-03A and OPS-03B tooling and descends from the reviewed application SHA `77547bb249ce5e6d7545611789fd32f666753c19`. The current deployed SHA remains `aa6ab12587c2345bf73e586860cfffaa18ef1e79`.
 
 | Identity | SOURCE, Virginia | TARGET, Frankfurt |
 | --- | --- | --- |
@@ -87,12 +87,13 @@ WHERE datname = current_database() AND usename = 'app_3dkid' AND pid <> pg_backe
 1. Require verified OPS-03B evidence for the current SHA and archive, active fences and private recovery checkpoint. Review the payment/outbox register. Confirm Vercel project `3dkid-shop-y8ut`, current deployment, root/build configuration, Production branch and both public domains. Keep Deployment Protection intact.
 2. With storefront writes still closed, update **Production** `DATABASE_URL` only to the direct TARGET application connection. Use `app_3dkid` with the existing Prisma-compatible runtime contract, including `sslmode=require&channel_binding=require`. Keep the stricter libpq verification settings and owner credentials inside the operator tool. Preserve every other secret and variable. Do not update Preview.
 3. Choose Frankfurt `fra1` in the supported Vercel Functions settings if available. Confirm supported region and plan settings and inspect any separate worker deployments. A change in database geography alone does not prove faster hosted behavior. [Vercel Functions regions](https://vercel.com/docs/functions/configuring-functions/region).
-4. Reverify the remote baseline. Use the approved fast-forward release procedure to deploy exactly `77547bb249ce5e6d7545611789fd32f666753c19`. The Production Git push should initiate the deployment. Avoid a second deployment if it already did. Verify the exact GitHub SHA and the Vercel deployment's Ready/Production status and commit. Verify assignments for `3dkid.shop` and `www.3dkid.shop` in authenticated Deployment Details.
+4. Reverify the remote baseline. Use the approved fast-forward release procedure to deploy the separately approved final OPS-03 candidate. The Production Git push should initiate the deployment. Avoid a second deployment if it already did. Verify the exact GitHub SHA and the Vercel deployment's Ready/Production status and commit. Verify assignments for `3dkid.shop` and `www.3dkid.shop` in authenticated Deployment Details.
 
    ```powershell
+   $candidate = '<separately approved final OPS-03 candidate SHA>'
    git ls-remote --exit-code origin refs/heads/redesign-3dkid-v2
-   git merge-base --is-ancestor aa6ab12587c2345bf73e586860cfffaa18ef1e79 77547bb249ce5e6d7545611789fd32f666753c19
-   git push origin 77547bb249ce5e6d7545611789fd32f666753c19:refs/heads/redesign-3dkid-v2
+   git merge-base --is-ancestor aa6ab12587c2345bf73e586860cfffaa18ef1e79 $candidate
+   git push origin "${candidate}:refs/heads/redesign-3dkid-v2"
    git ls-remote --exit-code origin refs/heads/redesign-3dkid-v2
    ```
 
