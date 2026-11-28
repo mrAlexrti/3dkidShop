@@ -74,6 +74,23 @@ globalThis.fetch = async (input, init) => {
     appendFileSync(process.env.BATCH19_MAIL_LOG, JSON.stringify({ to: message.to, html: message.html, text: message.text }) + "\n");
     return Response.json({ id: "mock-resend" });
   }
+  if (url === "https://api.novaposhta.ua/v2.0/json/" && process.env.NP_API_KEY === "ops02-mock-only") {
+    const { apiKey, modelName, calledMethod, methodProperties } = JSON.parse(init?.body ?? await input.text());
+    if (apiKey !== "ops02-mock-only" || modelName !== "Address") throw new Error("Invalid synthetic Nova Poshta request");
+    if (calledMethod === "searchSettlements") {
+      return methodProperties.CityName === "failure"
+        ? Response.json({ success: false, errors: ["Synthetic upstream unavailable"] })
+        : Response.json({ success: true, data: [{ Addresses: [{ DeliveryCity: "qa-city", Present: "Synthetic City" }] }] });
+    }
+    if (calledMethod === "getWarehouses" && methodProperties.CityRef === "qa-city") {
+      if (methodProperties.FindByString === "failure") return Response.json({ success: false, errors: ["Synthetic warehouse failure"] });
+      const locker = methodProperties.FindByString === "Locker";
+      return Response.json({ success: true, data: [{
+        Ref: locker ? "qa-locker" : "qa-branch", Description: locker ? "Synthetic Locker" : "Synthetic Branch",
+        TypeOfWarehouse: locker ? "f9316480-5f2d-425d-bc2c-ac7cd29decf0" : "9a68df70-0267-42a8-bb5c-37f427e36ee4",
+      }] });
+    }
+  }
   if (target.origin === "https://api.monobank.ua" && target.pathname === "/api/merchant/invoice/status" && init?.headers?.["X-Token"] === "local-mock-only") {
     const invoiceId = target.searchParams.get("invoiceId");
     if (invoiceId === "cart_browser_en" || invoiceId === "cart_browser_ua") {
@@ -81,6 +98,10 @@ globalThis.fetch = async (input, init) => {
       return Response.json({ invoiceId, reference: "pay_" + (en ? "e" : "a").repeat(32), status: en ? "created" : "expired",
         amount: 10000, ccy: 980, modifiedDate: new Date().toISOString() });
     }
+  }
+  if (url === "https://api.monobank.ua/api/merchant/pubkey" && init?.headers?.["X-Token"] === "local-mock-only") {
+    const key = readFileSync(join(process.env.BATCH19_QA_DIRECTORY, "qa-mono-public.pem")).toString("base64");
+    return Response.json({ key });
   }
   throw new Error(`B19_UNEXPECTED_EXTERNAL_FETCH ${target.origin}${target.pathname}`);
 };

@@ -7,6 +7,7 @@ import { basename, join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { runCase } from "./qa/browser-cases.mjs";
 
 const directory = process.env.BATCH19_QA_DIRECTORY;
 const origin = process.env.BATCH19_APP_ORIGIN;
@@ -17,7 +18,13 @@ assert.equal(dbUrl.pathname, "/batch18_review_" + process.env.BATCH19_QA_MARKER)
 assert.match(origin, /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/);
 assert.equal(readFileSync(join(directory, "qa-marker"), "utf8"), process.env.BATCH19_QA_MARKER);
 const db = new PrismaClient({ datasourceUrl: dbUrl.href });
-const profile = join(directory, "edge");
+const qaRun = process.argv.find(arg => arg.startsWith("--qa-run="))?.slice(9);
+const qaCase = process.argv.find(arg => arg.startsWith("--qa-case="))?.slice(10);
+assert.ok(!qaRun || /^[a-f0-9-]{36}$/.test(qaRun), "Invalid QA run identifier");
+assert.ok(!qaCase || (qaRun && /^[A-Z0-9-]+$/.test(qaCase)), "Invalid QA browser case identifier");
+const trace = [];
+let saveDiagnostic;
+const profile = join(directory, qaCase ? `edge-${qaCase}` : "edge");
 const browser = spawn(process.env.BATCH19_EDGE || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", [
   "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
   "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank",
@@ -69,7 +76,24 @@ try {
   let browserContext = {};
   let mockUpload;
   let cartReads = 0;
+  let favoritesResponses = 0;
+  let denyCartRead = false;
   const uploadTraffic = [];
+  const record = (entry) => {
+    if (!qaRun) return;
+    if (trace.length === 500) trace.shift();
+    trace.push(entry);
+  };
+  if (qaRun) {
+    saveDiagnostic = async (id = qaCase ?? "browser") => {
+      const base = join("coverage", "qa-auto-01", qaRun, id);
+      mkdirSync(base, { recursive: true });
+      writeFileSync(join(base, "trace.json"), JSON.stringify({ context: browserContext, events: trace }, null, 2));
+      const { data } = await send("Page.captureScreenshot", { format: "png" });
+      writeFileSync(join(base, "screen.png"), Buffer.from(data, "base64"));
+      return base.replaceAll("\\", "/");
+    };
+  }
   function finishRequest(method, parameters) {
     void send(method, parameters).catch((error) => {
       // Navigation can cancel a subresource after Edge reports it as paused.
@@ -78,12 +102,25 @@ try {
   }
   driver.onmessage = ({ data }) => {
     const message = JSON.parse(String(data));
+    if (qaRun && message.method === "Network.responseReceived") {
+      const { response, timestamp, type } = message.params;
+      const url = new URL(response.url);
+      if (url.origin === origin && ["Document", "Fetch", "XHR"].includes(type)) {
+        record({ event: "response", path: url.pathname, status: response.status, timestamp, type,
+          componentRequest: url.searchParams.has("_rsc") });
+        if (url.pathname === favoritesApi && response.status === 200) favoritesResponses++;
+      }
+    }
+    if (message.method === "Network.loadingFailed") {
+      record({ event: "loadingFailed", type: message.params.type, cancelled: !!message.params.canceled });
+    }
     if (message.method === "Runtime.exceptionThrown") {
       const details = message.params.exceptionDetails;
       browserException = (details.exception?.description ?? details.text).split("\n")[0];
       if (/#418\b|hydrat|did not match/i.test(browserException)) {
         hydrationErrors.push({ ...browserContext, message: browserException });
       }
+      record({ event: "exception", hydration: /#418\b|hydrat|did not match/i.test(browserException) });
     }
     if (message.method === "Runtime.consoleAPICalled" && ["warning", "error"].includes(message.params.type)) {
       const diagnostic = message.params.args.map((arg) => arg.value ?? arg.description).join(" ");
@@ -96,7 +133,9 @@ try {
         const target = new URL(url);
         uploadTraffic.push([method, target.origin + target.pathname]);
       }
-      if (url.startsWith("https://accounts.google.com/o/oauth2/v2/auth?")) {
+      if (denyCartRead && url === origin + "/api/customer-cart" && method === "GET") {
+        finishRequest("Fetch.failRequest", { requestId, errorReason: "ConnectionReset" });
+      } else if (url.startsWith("https://accounts.google.com/o/oauth2/v2/auth?")) {
         googleRequests++;
         const params = new URL(url).searchParams;
         if (params.get("redirect_uri") !== origin + "/api/customer-auth/callback/google") providerFailure = "Incorrect Google callback URL";
@@ -169,7 +208,8 @@ try {
   async function go(url, expected = new URL(url, origin).pathname) {
     const target = new URL(url, origin);
     assert.equal(target.origin, origin);
-    browserContext = { ...browserContext, route: expected, navigation: "direct" };
+    browserContext = { ...browserContext, route: expected, navigation: "direct", phase: "initial render" };
+    const initialFavoritesResponses = favoritesResponses;
     const { loaderId } = await send("Page.navigate", { url: target.href });
     if (loaderId) {
       // The old document can still have the target pathname on a direct reload.
@@ -177,6 +217,14 @@ try {
         "committed document for " + expected);
     }
     await path(expected);
+    if (qaCase && await evaluate("!!document.querySelector('header .sf-controls')")) {
+      // The DOM can finish loading while React is still attaching handlers.
+      // Wait for the storefront provider's observable post-hydration request.
+      await until(() => favoritesResponses > initialFavoritesResponses, "storefront provider initialized");
+      await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
+    }
+    browserContext = { ...browserContext, phase: "test interactions" };
+    record({ event: "ready-for-interaction", path: expected });
   }
   async function fill(selector, value) {
     await until(() => evaluate(`!!document.querySelector(${JSON.stringify(selector)})`), selector);
@@ -1272,6 +1320,17 @@ try {
     passes("UX-06 light Google branding, password visibility and contextual navigation across UA/EN desktop, tablet and mobile");
   }
 
+  if (qaCase) {
+    const outcome = await runCase(qaCase, { db, origin, go, viewport, send, evaluate, until, fill, submit,
+      textIncludes, path, signIn, accountCookie, request, blockCartReads: value => { denyCartRead = value; } });
+    assert.equal(interceptionFailure, undefined);
+    assert.deepEqual(hydrationErrors, []);
+    assert.equal(browserException, undefined, "Uncaught browser exception");
+    const evidence = outcome.status !== "PASS" || qaCase.startsWith("PERF-") ? await saveDiagnostic() : null;
+    console.log("QA_RESULT " + JSON.stringify({ id: qaCase, evidence, ...outcome }));
+    // The legacy journey also uses shared fixtures. Focused cases have their own browser profile.
+  } else {
+
   const outside = await request("/account/orders/claim_order");
   assert.ok([200, 307].includes(outside.status));
   assert.match(outside.headers.get("location") ?? await outside.text(), /account\/sign-in/);
@@ -1525,14 +1584,31 @@ try {
 
   await viewport(390, "en");
   await go("/account");
-  await until(() => evaluate("!!document.querySelector('[data-cart-state=ready]')"), "authenticated hydration before keyboard navigation");
-  await evaluate("document.querySelector('.ac-nav a').focus()");
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
-  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
-  assert.equal(await evaluate("document.activeElement?.getAttribute('href')"), "/account/profile");
-  assert.equal(await evaluate("getComputedStyle(document.activeElement).outlineStyle"), "solid");
-  await pressEnter();
-  await path("/account/profile");
+  try {
+    await until(() => evaluate("!!document.querySelector('[data-cart-state=ready]')"), "authenticated hydration before keyboard navigation");
+    await send("Page.bringToFront");
+    await until(() => evaluate("document.hasFocus() && !!document.querySelector('.ac-nav a[href=\"/account/profile\"]')?.offsetHeight"), "active account navigation");
+    await evaluate(`window.qaProfileActivation = null; document.addEventListener("click", event => {
+      if (event.target.closest(".ac-nav a")?.getAttribute("href") !== "/account/profile") return;
+      queueMicrotask(() => { window.qaProfileActivation = { trusted: event.isTrusted, prevented: event.defaultPrevented }; });
+    }, { capture: true })`);
+    await evaluate("document.querySelector('.ac-nav a').focus()");
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+    assert.equal(await evaluate("document.activeElement?.getAttribute('href')"), "/account/profile");
+    assert.equal(await evaluate("getComputedStyle(document.activeElement).outlineStyle"), "solid");
+    await evaluate("new Promise(resolve => requestAnimationFrame(() => resolve(true)))");
+    assert.equal(await evaluate("document.activeElement?.getAttribute('href')"), "/account/profile");
+    await pressEnter();
+    await path("/account/profile");
+    passes("account profile keyboard activation");
+  } catch (error) {
+    if (!qaRun) throw error;
+    record({ event: "profile-keyboard-activation", activation: await evaluate("window.qaProfileActivation") });
+    const evidence = await saveDiagnostic("ACC-KEY");
+    console.log("QA_RESULT " + JSON.stringify({ id: "ACC-KEY", status: "FAIL", actual: error.message, evidence }));
+    process.exitCode = 1;
+  }
   await go("/account");
   const recentRoute = await evaluate("document.querySelector('.ac-recent .ac-order-link').getAttribute('href')");
   await evaluate("document.querySelector('.ac-recent .ac-order-link').click()");
@@ -1540,7 +1616,7 @@ try {
   await verifyAccountShell(390, "en", true);
   assert.equal(await evaluate("document.querySelector('.ac-nav a[aria-current=location]')?.getAttribute('href')"), "/account/orders");
   await viewport(1280, "en");
-  passes("UX-06 populated account, real authorized counts, bounded recent orders, long content, keyboard navigation and responsive screenshots");
+  passes("UX-06 populated account, real authorized counts, bounded recent orders, long content and responsive screenshots");
 
   await signOut();
   assert.equal((await (await request(favoritesApi, nativeCookie)).json()).ids, null);
@@ -1703,6 +1779,16 @@ try {
   assert.equal(interceptionFailure, undefined);
   assert.deepEqual(hydrationErrors, []);
   passes("real admin credentials, mobile and desktop UA/EN storefront, clickable filament summaries, stable standard/custom option order");
+  }
+} catch (error) {
+  if (saveDiagnostic) {
+    try {
+      const evidence = await saveDiagnostic();
+      if (qaCase) console.log("QA_RESULT " + JSON.stringify({ id: qaCase, status: "FAIL", actual: error.message, evidence }));
+      else console.error("QA browser failure evidence " + evidence);
+    } catch { /* Preserve the original failure if Chromium has exited. */ }
+  }
+  throw error;
 } finally {
   driver?.close();
   browser.kill();

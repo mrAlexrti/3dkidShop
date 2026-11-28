@@ -10,6 +10,7 @@
     "dev:start": "node scripts/development/dev.mjs start",
     "dev:start:local": "node scripts/development/dev.mjs local-start",
     "dev:regression": "node scripts/development/dev.mjs regression",
+    "qa": "node scripts/qa/run.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",

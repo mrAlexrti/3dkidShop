@@ -11,6 +11,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import bcrypt from "bcryptjs";
 import { assertLocalTooling } from "../src/lib/environment.mjs";
 import { localMarker } from "../src/lib/dev-target.mjs";
+import { cases, fixtureCommands } from "./qa/cases.mjs";
 
 assertLocalTooling(process.env);
 const root = process.cwd();
@@ -21,11 +22,19 @@ const database = `batch18_review_${marker}`;
 const owner = "batch18a_qa";
 const ux07 = process.argv.includes("--ux07");
 const favicon = process.argv.includes("--brand01a");
+const qaRun = process.argv.find(arg => arg.startsWith("--qa-run="))?.slice(9);
+const qaStages = process.argv.find(arg => arg.startsWith("--qa-stages="))?.slice(12).split(",") ?? [];
+const qaCases = process.argv.find(arg => arg.startsWith("--qa-cases="))?.slice(11).split(",").filter(Boolean) ?? [];
+const fixtureIds = process.argv.find(arg => arg.startsWith("--qa-fixtures="))?.slice(14).split(",").filter(Boolean) ?? [];
+assert.ok(!qaRun || /^[a-f0-9-]{36}$/.test(qaRun), "Invalid QA evidence run");
+assert.ok(qaCases.every(id => cases.some(row => row.group === "focused" && row.id === id)), "Invalid browser scenario");
+assert.ok(fixtureIds.every(id => Object.hasOwn(fixtureCommands, id)), "Invalid fixture scenario");
+const checks = (group) => !qaRun || qaStages.includes(group);
 writeFileSync(join(directory, "qa-marker"), marker);
 const pgBin = process.env.BATCH19_PG_BIN || "C:/Program Files/PostgreSQL/18/bin";
 const pg = (name) => join(pgBin, name + (process.platform === "win32" ? ".exe" : ""));
 const safeEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-  /^(SystemRoot|WINDIR|COMSPEC|PATH|PATHEXT|TEMP|TMP|USERPROFILE|APPDATA|LOCALAPPDATA|LANG|NODE_OPTIONS)$/i.test(key)));
+  /^(SystemRoot|WINDIR|COMSPEC|PATH|PATHEXT|TEMP|TMP|USERPROFILE|APPDATA|LOCALAPPDATA|LANG|NODE_OPTIONS|BATCH19_EDGE)$/i.test(key)));
 const env = { ...safeEnv, DATABASE_URL: "postgresql://unused@127.0.0.1:1/unused",
   NEXT_TELEMETRY_DISABLED: "1", PRODUCT_MEDIA_CLEANUP_ENABLED: "false", PRODUCT_VARIANTS_ENABLED: "true",
   BLOB_READ_WRITE_TOKEN: ux07 || favicon ? "vercel_blob_rw_ux07fixture_LOCAL_ONLY" : "", BATCH19_UX07: ux07 ? "1" : "",
@@ -38,6 +47,7 @@ const env = { ...safeEnv, DATABASE_URL: "postgresql://unused@127.0.0.1:1/unused"
   ADMIN_PASSWORD_HASH: bcrypt.hashSync("isolated-admin-password", "$2a$10$......................"), BATCH19_MAIL_LOG: join(directory, "mail.ndjson"),
   BATCH19_QA_DIRECTORY: directory, BATCH19_QA_MARKER: marker, VERCEL: "", VERCEL_ENV: "" };
 env.PGSSLMODE = "disable";
+if (qaCases.some(id => id.startsWith("DEL-"))) env.NP_API_KEY = "ops02-mock-only";
 writeFileSync(env.BATCH19_MAIL_LOG, "");
 
 function run(file, args, options = {}) {
@@ -215,12 +225,22 @@ try {
   const origin = `http://${ux07 ? "localhost" : "127.0.0.1"}:${appPort}`;
   Object.assign(env, { CUSTOMER_AUTH_ORIGIN: origin, AUTH_URL: origin, NEXTAUTH_URL: origin, NEXT_PUBLIC_SITE_URL: origin, BATCH19_APP_ORIGIN: origin });
   const sourceTests = { ...env, BATCH19_MAIL_LOG: "", BATCH19_APP_ORIGIN: "", BLOB_READ_WRITE_TOKEN: "",
-    MONO_ACQUIRING_TOKEN: "", RESEND_API_KEY: "", CUSTOMER_GOOGLE_CLIENT_ID: "", CUSTOMER_GOOGLE_CLIENT_SECRET: "" };
+    MONO_ACQUIRING_TOKEN: "", RESEND_API_KEY: "", CUSTOMER_GOOGLE_CLIENT_ID: "", CUSTOMER_GOOGLE_CLIENT_SECRET: "", NP_API_KEY: "" };
   // Source-module tests stub the provider functions themselves. They still receive a verified local datasource.
-  for (const file of ["scripts/verify-batch19-concurrency.ts", "scripts/verify-ux0910-cart.ts"]) {
+  if (checks("database")) for (const file of ["scripts/verify-batch19-concurrency.ts", "scripts/verify-ux0910-cart.ts"]) {
     await run(process.execPath, [resolve("node_modules/tsx/dist/cli.mjs"), resolve(file)], { env: sourceTests }).then(console.log);
   }
-  await assert.rejects(file(cartRelease + "-rollback.sql", cartApproval), /UX0910_ROLLBACK_REFUSED_AFTER_USE/);
+  for (const id of fixtureIds) {
+    const [file, ...args] = fixtureCommands[id];
+    try {
+      console.log(await run(process.execPath, [resolve("node_modules/tsx/dist/cli.mjs"), resolve(file), ...args], { env: sourceTests }));
+    } catch (error) {
+      console.error(error.message);
+      console.log("QA_RESULT " + JSON.stringify({ id, status: "FAIL", actual: "Fixture assertions failed. See harness.log.", evidence: "harness.log" }));
+      process.exitCode = 1;
+    }
+  }
+  if (checks("database")) await assert.rejects(file(cartRelease + "-rollback.sql", cartApproval), /UX0910_ROLLBACK_REFUSED_AFTER_USE/);
 
   if (!process.argv.includes("--database-only")) {
   if (favicon) await startFaviconStorageMock();
@@ -259,20 +279,39 @@ try {
   assert.match(oauth.headers.get("cache-control"), /private.*no-store/);
   console.log("PASS canonical OAuth origin and customer auth method, Host and bounded body checks");
   const screenshots = ["--ux06-screenshots", "--ux08-screenshots"].filter(flag => process.argv.includes(flag));
-  if (process.argv.includes("--seo01")) {
+  for (const id of qaCases) {
+    try {
+      console.log(await run(process.execPath, [resolve("scripts/verify-batch19-browser.mjs"), `--qa-run=${qaRun}`, `--qa-case=${id}`]));
+    } catch (error) {
+      // Preserve the diagnostic output for the failed case and continue exercising independent cases.
+      console.error(error.message);
+      process.exitCode = 1;
+    }
+  }
+  if (checks("browser") && process.argv.includes("--seo01")) {
     console.log(await run(process.execPath, [resolve("scripts/verify-seo01-http.mjs")]));
     screenshots.push("--seo01");
   }
-  console.log(await run(process.execPath, [resolve("scripts/verify-batch19-browser.mjs"), ...screenshots]));
+  if (checks("browser")) {
+    try {
+      console.log(await run(process.execPath, [resolve("scripts/verify-batch19-browser.mjs"), ...screenshots, ...(qaRun ? [`--qa-run=${qaRun}`] : [])]));
+    } catch (error) {
+      if (!qaRun) throw error;
+      console.error(error.message);
+      process.exitCode = 1;
+    }
+  }
   }
   await assert.rejects(file(release + "-rollback.sql", approved), /B19_USE_FORWARD_RECOVERY/);
-  if (!process.argv.includes("--database-only")) {
+  if (checks("browser") && !process.argv.includes("--database-only")) {
     await assert.rejects(sql(["-c", `UPDATE public."Order" SET "customerId"=NULL WHERE id='claim_order'`]), /B19_ORDER_OWNER_IMMUTABLE/);
   }
   await file(release + "-verify.sql");
   console.log("PASS restricted runtime role, immutable order ownership and rollback refusal after customer data");
-  await file("scripts/fixtures/batch19-workload.sql");
-  console.log(await run(process.execPath, [resolve("node_modules/tsx/dist/cli.mjs"), resolve("scripts/verify-batch19-workload.ts")]));
+  if (checks("database")) {
+    await file("scripts/fixtures/batch19-workload.sql");
+    console.log(await run(process.execPath, [resolve("node_modules/tsx/dist/cli.mjs"), resolve("scripts/verify-batch19-workload.ts")]));
+  }
 } finally {
   if (app && app.exitCode === null) { const stopped = new Promise((done) => app.once("exit", done)); app.kill(); await stopped; }
   if (blobMock) {

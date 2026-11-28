@@ -1,19 +1,35 @@
-// Real Prisma queries against rollback-only fixtures; no catalog is shipped to the client.
+// The isolated rehearsal seeds rollback-only fixtures as owner, then tests the app role.
 import assert from "node:assert/strict";
-import { loadEnvConfig } from "@next/env";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { PrismaClient } from "@prisma/client";
+import { localMarker } from "../src/lib/dev-target.mjs";
+import { assertLocalTooling } from "../src/lib/environment.mjs";
 import * as productContent from "../src/lib/product-content";
 import type { findProductSuggestions as Search } from "../src/lib/product-search";
 import { sourceModule } from "./source-module";
 
-loadEnvConfig(process.cwd());
-const db = new PrismaClient();
+assertLocalTooling(process.env);
+const directory = process.env.BATCH19_QA_DIRECTORY ?? "";
+const marker = process.env.BATCH19_QA_MARKER;
+assert.match(marker ?? "", /^[a-f0-9]{32}$/);
+assert.equal(readFileSync(join(directory, "qa-marker"), "utf8"), marker);
+const database = "batch18_review_" + marker;
+const owner = URL.parse(process.env.BATCH19_OWNER_DATABASE_URL ?? "");
+assert.ok(owner?.protocol === "postgresql:" && owner.hostname === "127.0.0.1" && owner.username === "batch18a_qa" &&
+  owner.pathname === "/" + database && !owner.password && !owner.hash &&
+  owner.search === "?schema=public&connection_limit=6", "Search fixture requires the disposable loopback datasource");
+const db = new PrismaClient({ datasourceUrl: owner.href });
 async function verify() {
+  assert.deepEqual(await db.$queryRaw`SELECT current_database()::text AS database, current_user::text AS role,
+    value AS marker FROM ops02_guard.identity WHERE singleton`, [{
+    database, role: "batch18a_qa", marker: localMarker,
+  }], "Search fixture requires the verified disposable database");
   const before = [await db.product.count(), await db.order.count(), await db.productImage.count()];
   const rollback = new Error("MANDATORY_SEARCH_QA_ROLLBACK");
   await assert.rejects(db.$transaction(async (tx) => {
     const category = await tx.category.findFirstOrThrow();
-    const prefix = `batch13-search-${Date.now()}`;
+    const prefix = "batch13-search-fixture";
     for (let index = 0; index < 8; index++) {
       await tx.product.create({ data: {
         name: `Підказка QA ${prefix} ${index}`, nameEn: `Suggestion QA ${prefix} ${index}`,
@@ -21,6 +37,8 @@ async function verify() {
         images: { create: [{ url: "https://example.invalid/second.webp", order: 2 }, { url: "https://example.invalid/first.webp", order: 1 }] },
       } });
     }
+    await tx.$executeRaw`SET LOCAL ROLE app_3dkid`;
+    assert.deepEqual(await tx.$queryRaw`SELECT current_user::text AS role`, [{ role: "app_3dkid" }]);
     const { findProductSuggestions } = sourceModule<{ findProductSuggestions: typeof Search }>("src/lib/product-search.ts", {
       "@/lib/prisma": { prisma: tx }, "@/lib/product-content": productContent,
     });
