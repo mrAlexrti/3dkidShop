@@ -1,6 +1,6 @@
 # PERF-01 storefront performance
 
-The application comparison starts at the operator-reviewed QA-AUTO-01 commit `8328e21a4c108b906f722d3d0715bb5d4d6c34bf`. The verified Production Git baseline is `aa6ab12587c2345bf73e586860cfffaa18ef1e79`. All measurements in this report come from optimized Next.js builds on Windows, Edge Chromium and disposable local PostgreSQL.
+The application comparison starts at the operator-reviewed QA-AUTO-01 commit `8328e21a4c108b906f722d3d0715bb5d4d6c34bf`. The verified Production Git baseline is `aa6ab12587c2345bf73e586860cfffaa18ef1e79`. The original comparison used optimized Next.js builds on Windows, Edge Chromium and disposable local PostgreSQL. Cloud acceptance is reported separately below.
 
 ## What changed
 
@@ -87,3 +87,81 @@ The candidate requires no migration, new environment variable or external setup.
 The full QA-AUTO-01 run `6318f2bf-86fc-4874-8952-7d73952c0080` reported 52 passes and four known automated failures. The aggregated report included the external and historical entries, yielding 52 PASS, 0 FAIL, 5 KNOWN FAIL, 4 BLOCKED and 2 NOT TESTED. The recurring account keyboard check and both sign-in tracks passed. The browser suite recorded zero React hydration errors or warnings. The workload check verified offer parity between card and full projections, correct out-of-range price pagination and live filament price refresh. It used 11 statements per price-sorted sample at the established 100-product, six-variant fixture, compared with 12 on the baseline. The suite exercised actual HTTP 404s, SEO SSR, account isolation and mocked payments.
 
 The separate OPS-02 regression invocation passed, including an optimized build and the browser and PostgreSQL checks. Its evidence is `coverage/qa-auto-01/perf-01-ops02-regression.log`. TypeScript, ESLint, the OPS-02A environment guard matrix, Prisma validation, and the isolated database and restricted-role checks passed. No database, provider or network configuration was edited.
+
+## Neon DEV cloud acceptance
+
+This comparison used the previously verified optimized builds of QA-AUTO-01 `8328e21a4c108b906f722d3d0715bb5d4d6c34bf` and PERF-01 `70378eb1e7954db7a2e9cb769d3f745198682c1f`. Next.js and Edge ran on the same Windows workstation. Only PostgreSQL was remote. The existing 100-product Neon DEV dataset was used as-is.
+
+The OPS-02A endpoint allowlist and read-only identity probe verified host `ep-old-star-bbhtqk3v-pooler.c-15.us-east-1.aws.neon.tech`, database `neondb`, restricted role `app_3dkid`, and marker `3dkid-dev:twilight-fire-25655316:ep-old-star-bbhtqk3v`. The probe used libpq TLS `verify-full`. Both application processes used the standard guarded Prisma DEV connection with strict certificate verification, and the OPS-02A sandbox blocked external providers. The browsers used fresh anonymous Edge profiles at 1280×900 in English and permitted only GET requests to each matching local application origin.
+
+The comparator alternated which revision went first in each paired round. Serial HTTP timings capture time to response headers. Browser timings run through the expected visible content. During serial HTTP requests, test-only Prisma query events counted statements and transaction control and recorded client-observed query duration. The trace recorded neither SQL parameters nor URL query strings, cookies, or credential values. Physical wire-message counts and server-only execution time are unavailable. The read-only role did not find `public.pg_stat_statements`. Sample tails below use the observed maximum because these bounded runs cannot estimate a stable p95.
+
+The first guarded DEV connection took **2,077 ms**, compared with **1,190–1,238 ms** on the next three connection probes. These timings include process startup, TLS and the role/marker checks. The first probe is compatible with a cold wake-up. These samples cannot isolate Neon resume time or provide matched per-revision cold measurements.
+
+### Warm HTTP against Neon DEV
+
+Twelve paired requests per route. Time to headers is in milliseconds and SQL counts are medians per request.
+
+| Route | Baseline p50 / max | Candidate p50 / max | SQL statements |
+| --- | ---: | ---: | ---: |
+| Homepage | 1,161 / 1,236 | 1,200 / 1,864 | 14 → 12 |
+| Catalog | 1,506 / 2,406 | 1,450 / 2,057 | 14 → 13 |
+| Category | 1,551 / 2,252 | 1,445 / 2,381 | 14 → 13 |
+| Price sort | 1,652 / 2,623 | 1,439 / 2,150 | 15 → 13 |
+| Category price sort | 1,684 / 2,078 | 1,449 / 1,898 | 15 → 13 |
+| Product detail | 2,266 / 3,631 | 1,985 / 3,420 | 23 → 20 |
+| Suggestions API | 245 / 611 | 247 / 598 | 2 → 2 |
+
+Product median response improved by **281 ms (12.4%)**. Median category response improved by **106 ms (6.8%)**, with a 129 ms higher observed maximum. Both measured price-sort routes had faster medians and lower observed maxima at 100 products. These bounded cloud samples do not resolve the 1,005-product local price-sort tail.
+
+The first homepage and product reads from the freshly started applications were **3,053 → 2,919 ms** and **3,807 → 3,480 ms** respectively. Both applications had already performed their guarded database startup checks. These are first-route samples with an active database.
+
+### Browser comparison
+
+Eight paired anonymous English desktop journeys, in milliseconds to visible content. After homepage-to-catalog submission, each journey opened the parent category and then selected DEV Toys. Product navigation used the same `dev-product-1` result on both revisions. Repeat product navigation used browser back followed by a second visit.
+
+| Interaction | Baseline p50 / max | Candidate p50 / max | Median change |
+| --- | ---: | ---: | ---: |
+| Homepage to catalog | 1,711 / 2,812 | 1,596 / 2,686 | −115 ms |
+| Category switching | 1,574 / 2,149 | 1,456 / 2,398 | −118 ms |
+| Category price sort | 1,706 / 1,967 | 1,494 / 1,978 | −212 ms |
+| First autocomplete result | 522 / 769 | 544 / 769 | +22 ms |
+| Repeat autocomplete term | 516 / 523 | 5 / 8 | −511 ms |
+| First product visit | 2,249 / 3,926 | 1,913 / 3,574 | −336 ms |
+| Repeat product visit | 2,236 / 2,408 | 1,913 / 2,049 | −323 ms |
+
+First-autocomplete API response p50 from the browser was **246 → 253 ms**, excluding the typing delay. Both revisions sent eight first-term requests. The candidate served all eight revisits from its short widget cache, compared with eight requests on the baseline.
+
+Successful component responses for products that the browser did not visit went from **176 to zero**. Whole-journey median logged statements went from **150 to 131**. First product navigation improved by **14.9%** with a lower observed maximum in this journey. Category navigation improved by **7.5%** at the median and had a slower observed maximum. The prefetch result is specific to this browsing sequence and does not guarantee every heavily prefetched path will be faster.
+
+The initial browser pass stopped at a fixture selector because the child category was only shown once its parent was selected. The corrected browser-only run completed all eight pairs and reused the completed HTTP results. None of its journeys reported a React hydration error. The retained SQL logs contain only reads and transaction-control events.
+
+### Small-result category and price-sort tail
+
+Filtering the existing 100-product database with `DEV Product 1` and DEV Toys yielded five visible cards on both revisions. This exercises small results on the existing database. A physically five-product database may produce a different query plan.
+
+| Measurement | Paired samples | Baseline p50 / max, ms | Candidate p50 / max, ms |
+| --- | ---: | ---: | ---: |
+| Filtered category HTTP | 6 | 1,997 / 2,158 | 1,502 / 2,129 |
+| Filtered category price-sort HTTP | 6 | 2,003 / 2,186 | 1,843 / 3,273 |
+| Filtered category browser navigation | 5 | 2,025 / 2,510 | 1,869 / 2,311 |
+| Filtered category browser price sort | 5 | 2,127 / 2,203 | 1,844 / 1,985 |
+
+The small local category regression did not recur at the median in the filtered cloud browser sample. It improved by **156 ms (7.7%)**. The filtered price-sort HTTP tail was mixed. The candidate produced a 3,273 ms outlier despite executing 13 statements compared with 16 for the baseline's longest sample. Its longest client-observed statement took 353 ms, compared with 145 ms on the baseline's longest sample. This observation does not distinguish server execution, pool contention and transport. It is insufficient to assign a root cause or estimate p95.
+
+### Database latency, consumption, and recommendation
+
+Eight warm `SELECT 1` calls on one guarded read-only psql connection took **107.2–109.7 ms**, with a **107.7 ms median**. This includes client/server transit, the pooler and negligible query work. The timing helper was corrected to parse the workstation's decimal separator, then the read-only sample was repeated. Both app builds used the same pooled endpoint. These are workstation-to-Neon observations. Vercel-to-Neon transit and hosted Production latency remain unmeasured.
+
+Actual billed DEV Compute consumption is unavailable to the restricted SQL role. Using the earlier operator-provided settings of 0.25 CU minimum and a five-minute idle suspension, the two measured activity windows and their idle tails would total **about 0.10–0.11 CU-hours at the floor**. Autoscaling and other DEV activity can change the billed amount. The pre-existing Nova Poshta and payment recovery wake-up findings above remain relevant. The benchmark made no calls to the live storefront and performed no dataset resets or writes. Both local app listeners were stopped after measurement.
+
+**Recommendation: retain the reviewed implementation for final release review.** The median cloud browser gains, lower SQL counts, and elimination of unvisited-product requests justify retaining the candidate. The first-product visit showed a median and observed-tail benefit in the measured journey. Category and price-sort tails are still variable. Hosted verification should track those tails and first product navigation after an approved release. This acceptance adds documentation only, so the already reviewed local regressions carry forward.
+
+Local evidence is in `coverage/cloud-perf/` under the PERF-01 worktree. `probe.json` and `latency.json` hold the sanitized database checks. The `paired/` and `small/` directories contain `summary.json`, `raw.json`, screenshots, and sanitized SQL traces. The local comparator can repeat the bounded run without re-seeding:
+
+```powershell
+node coverage/cloud-perf/measure.mjs '../../qa-auto-01/worktree' '.' paired-fresh
+node coverage/cloud-perf/summarize.mjs paired-fresh
+node coverage/cloud-perf/measure.mjs '../../qa-auto-01/worktree' '.' small
+node coverage/cloud-perf/summarize.mjs small
+```
