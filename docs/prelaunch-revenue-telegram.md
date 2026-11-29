@@ -1,0 +1,40 @@
+# Pre-launch fixes — confirmed collections and Telegram comments
+
+**Local release candidate · no Production deployment**
+
+Application baseline `b63fdf260420c08f71d195bded79dcbf9f3a65e1`. [BUG-04B Vercel deployment](https://vercel.com/3dkid-shop/3dkid-shop-y8ut/iQuATMek6dV9sZP1ut6HopJZygt5)
+
+The operator accepted BUG-04 on Production. Irpin and another city, branch and locker delivery, `Василя Стуса`, `Стуса`, locker number 21403, delivery-type and city changes, rapid input, and English all passed. Later-page selection already passed local automation and live provider verification. Manual Production pagination remains a Final QA item. Historical incident attribution remains unknown. Nova Poshta synchronization stays inactive, and Cloudflare payment recovery stays at `*/20 * * * *`. The ten-minute overdue threshold follow-up remains open.
+
+## REV-01 — administrator confirmed collections
+
+The dashboard's “Revenue” tile previously summed `Order.total` over `operationalOrderWhere`. That predicate controls order visibility for accepted and historical orders. It does not prove payment. It included cancelled unpaid orders, pending or failed online payments, unpaid COD and fully refunded totals. The dashboard order count and recent orders retain their existing scope. The code contains one financial aggregate and no independent revenue chart, date filter, or average-order-value calculation.
+
+The tile is now labeled **Confirmed collections** in both locales, with a caption explaining its order scope and refund exclusions. It sums the recorded order total for accepted and eligible legacy orders only when the stored amount has positive collection evidence:
+
+- Online payment needs a provider, validated `PAID` state and `paidAt`. Sandbox payments are excluded.
+- COD needs a recognized COD payment method and `paidAt`, with status unset or `PAID`. Delivery, completion and order acceptance alone do not constitute payment.
+- Fulfillment cancellation does not change the result for a verified payment. A subsequent full refund removes the order even when its historical `paidAt` is retained. A known partial or inconsistent refund snapshot sets `REFUND_RECONCILIATION_REQUIRED`. The amount under review is omitted because the order schema has no verified partial refund balance. These attempts and other non-operational payment-review rows remain in their existing diagnostics.
+
+Example with 13 synthetic orders. The old rule would sum ₴1,807.33, including a ₴333.25 cancelled unpaid fixture. The new total increased by **₴400.00**, made up of ₴100.25 paid online, ₴200.50 captured on a cancelled order, ₴49.25 paid COD and ₴50.00 paid on a completed order. Cancelled unpaid, pending/failed, fully refunded, held for refund review, sandbox, and completed unpaid fixtures contributed zero. The metric is an all-time confirmed-order indicator. Settlement, fees, refund reconciliation and unaccepted payment review require separate evidence. [Dashboard](../src/app/admin/page.tsx) · [Collection filter](../src/lib/payments/acceptance.ts) · [Monobank evidence](../src/lib/payments/mono-state.ts)
+
+## Telegram — customer comment on new orders
+
+Checkout already sent the optional comment, validated it as a string and stored it in `Order.comment`. COD renders and sends the new-order message after commit. Paid Monobank acceptance renders the same template when it stores the transactional outbox row. The formatter's notification order type omitted the field, and the Telegram message never read it.
+
+The shared formatter now renders a localized section on Telegram `ORDER_CREATED` only. It trims outer whitespace, normalizes line endings, omits blank comments and limits the displayed excerpt to 800 UTF-16 units, using an ellipsis when truncated. The checkout input and full stored comment are unchanged. The body budgets space for the excerpt and existing admin link under Telegram's 4,096-character limit, without cutting surrogate pairs at the truncation boundary. Telegram keeps its existing plain-text transport and disabled link previews. HTML and Markdown remain literal. Telegram clients may still recognize a plain URL written in the comment. [Shared formatter](../src/lib/notifications/templates.ts) · [Telegram Bot API](https://core.telegram.org/bots/api#sendmessage)
+
+Before, a new-order message showed the order summary and admin link. Now a comment such as the following appears between them when present.
+
+```text
+Коментар клієнта:
+Будь ласка, відправте замовлення після 18:00.
+```
+
+Administrator Telegram remains Ukrainian for both checkout paths. English formatter copy is available and tested. Email and later status messages stay unchanged. No extra send, outbox rewrite, retry change or `UNKNOWN` replay is introduced. Existing outbox rows keep their stored payload. The existing best-effort inline COD delivery gap remains a separate review item.
+
+## Release review and operator acceptance
+
+TypeScript passed. Focused QA-AUTO-01 run `212318b8-5829-4a7f-9f83-d0d7efcd4476` passed REV-01 with Edge and disposable loopback PostgreSQL under the guarded harness. The dashboard matched each of the 13 expected contributions. The report's historical external locker failure entry predates the operator's BUG-04 acceptance. The source QA register now reflects that acceptance. The separate mocked checkout acceptance suite passed with the comment assertions for COD, paid online outbox delivery, retries, ambiguous outcomes, empty and long comments, and literal markup. No real Telegram messages were sent.
+
+No schema migration, historical order changes, new configuration, infrastructure change or dependency update is required. Compare the admin card with a known unpaid cancellation and a captured cancellation before and after a verified full refund if separately authorized. During authorized Final QA, verify one COD and one paid-online Telegram message with multiline comments, and check one empty comment. Keep manual Production pagination, real TTN creation, COD shipment acceptance, live tracking, Monobank payment, refund and settlement as separate gates.

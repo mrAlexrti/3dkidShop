@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { CASH_ON_DELIVERY_LABELS } from "./payment-method";
 
 export const INITIALIZATION_MARKERS = ["INVOICE_INITIALIZING", "INVOICE_CREATE_UNCERTAIN", "INVOICE_INITIALIZATION_INVALIDATED"];
 type AcceptanceSnapshot = { checkoutAcceptance?: string; number?: string | null; paymentProvider?: string | null; paymentErrorCode?: string | null };
@@ -19,6 +20,27 @@ export const operationalOrderWhere: Prisma.OrderWhereInput = {
       { paymentProvider: null }, { paymentProvider: { not: "mono" } },
       { paymentErrorCode: null }, { paymentErrorCode: { notIn: INITIALIZATION_MARKERS } },
     ] },
+  ],
+};
+
+// Order scope stays the same as the dashboard. Collection is a financial fact
+// independent of fulfillment cancellation and historical order status.
+export const confirmedCollectionOrderWhere: Prisma.OrderWhereInput = {
+  AND: [
+    operationalOrderWhere,
+    { OR: [{ paymentMode: null }, { paymentMode: { not: "sandbox" } }] },
+    { OR: [{ paymentErrorCode: null }, { paymentErrorCode: { not: "REFUND_RECONCILIATION_REQUIRED" } }] },
+    {
+      paidAt: { not: null },
+      OR: [
+        { paymentProvider: { not: null }, paymentStatus: "PAID" },
+        {
+          paymentProvider: null,
+          paymentMethod: { in: CASH_ON_DELIVERY_LABELS, mode: "insensitive" },
+          OR: [{ paymentStatus: null }, { paymentStatus: "PAID" }],
+        },
+      ],
+    },
   ],
 };
 

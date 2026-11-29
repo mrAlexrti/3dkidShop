@@ -166,27 +166,49 @@ export async function runCase(id, browser) {
   if (id === "REV-01") {
     await localized(1280, "en");
     await admin();
-    const revenue = async () => {
+    const collections = async () => {
       await go("/admin");
-      const value = await evaluate(`[...document.querySelectorAll(".glass")].find(el => el.querySelector("p:last-child")?.textContent === "Revenue")
+      const value = await evaluate(`[...document.querySelectorAll(".glass")].find(el => [...el.querySelectorAll("p")].some(p => p.textContent === "Confirmed collections"))
         ?.querySelector("p")?.textContent`);
       assert.match(value ?? "", /\d/);
-      return Number(value.replace(/[^\d,]/g, "").replace(",", "."));
+      return Math.round(Number(value.replace(/[^\d,]/g, "").replace(",", ".")) * 100);
     };
-    const before = await revenue();
-    const amount = 333.25;
-    const order = await db.order.create({data: {
-      number: "QA-R-CANCELLED", checkoutAcceptance: "ACCEPTED", status: "CANCELLED",
-      customerName: "Synthetic Cancelled Order", customerPhone: "0501112222", shippingAddress: "Fixture",
-      city: "Fixture", postalCode: "0", paymentMethod: "cod", subtotal: amount, total: amount,
-    }, select: {id: true}});
+    const before = await collections();
+    const paidAt = new Date("2025-01-01T00:00:00Z");
+    const mono = { paymentProvider: "mono", paymentMode: "live", paymentMethod: "card_online" };
+    const paid = { ...mono, paymentStatus: "PAID", paidAt };
+    const fixtures = [
+      ["NEW", { status: "PENDING" }, 333.25, 0],
+      ["PENDING", { ...mono, paymentStatus: "PENDING" }, 217.01, 0],
+      ["FAILED", { ...mono, paymentStatus: "FAILED" }, 225.03, 0],
+      ["PAID", paid, 100.25, 10025],
+      ["CANCELLED-UNPAID", { status: "CANCELLED" }, 333.25, 0],
+      ["CANCELLED-PAID", { ...paid, status: "CANCELLED" }, 200.50, 20050],
+      ["CANCELLED-REFUNDED", { ...paid, status: "CANCELLED", paymentStatus: "REFUNDED" }, 78.18, 0],
+      ["REFUNDED", { ...paid, paymentStatus: "REFUNDED" }, 14.12, 0],
+      ["REVIEW-REFUND", { ...paid, paymentErrorCode: "REFUND_RECONCILIATION_REQUIRED" }, 80.50, 0],
+      ["COD-PAID", { paidAt }, 49.25, 4925],
+      ["COMPLETE-UNPAID", { status: "COMPLETED" }, 25.99, 0],
+      ["COMPLETE-PAID", { ...paid, status: "COMPLETED" }, 50, 5000],
+      ["SANDBOX", { ...paid, paymentMode: "sandbox" }, 100, 0],
+    ];
+    const ids = [];
     try {
-      const after = await revenue();
-      if (after === before) return pass("Cancelling an order contributes nothing to admin revenue.");
-      assert.equal(after - before, amount, "Unexpected change in revenue after inserting one cancelled fixture");
-      return known("The admin revenue tile increased by ₴333.25, exactly the total of the synthetic cancelled order.");
+      let expected = before;
+      for (const [name, details, amount, delta] of fixtures) {
+        const row = await db.order.create({ data: {
+          number: "QA-R-" + name, checkoutAcceptance: "ACCEPTED", acceptedAt: paidAt, status: "PENDING",
+          customerName: "Synthetic Collections Order", customerPhone: "0501112222", shippingAddress: "Fixture",
+          city: "Fixture", postalCode: "0", paymentMethod: "cod", subtotal: amount, total: amount,
+          ...details,
+        }, select: { id: true } });
+        ids.push(row.id);
+        expected += delta;
+        assert.equal(await collections(), expected, name);
+      }
+      return pass("The dashboard added exactly ₴400.00 from four confirmed payments across 13 synthetic orders.");
     } finally {
-      await db.order.delete({where: {id: order.id}});
+      await db.order.deleteMany({where: {id: {in: ids}}});
     }
   }
 

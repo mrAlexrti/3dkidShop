@@ -27,13 +27,14 @@
 | PERF-02C — Verification and controlled rollout | Deferred until after commercial launch. Keep the existing recovery available during rollout. The twenty-minute cadence can exceed the historical ten-minute overdue payment threshold. Reconcile the service target and alert response before further cadence changes. |
 | PERF-02D — Hosted latency and storefront optimization | Lightweight verification complete. Homepage, catalog, product and suggestions returned HTTP 200 with one measured sample each. Frankfurt function-to-database RTT, suspend/resume, pooling comparisons, multi-region navigation and caching assessment remain follow-up work. |
 | Manual Production QA | Operator results: QA-01 5/5 PASS. QA-02 9/9 PASS. QA-03 7/8 PASS. QA-04 4 PASS, 1 FAIL, 2 PENDING. QA-05 Favorites 12/12 PASS with no defects. QA-06 12/13 PASS. QA-04.06 Google account linking is pending manual verification. |
-| BUG-04 — Nova Poshta integration | Local corrections complete. BUG-04A live directory acceptance passed for Irpin, including branch and locker classification, street and number search, and a selectable later page. Ready for Production release approval. Historical incident cause remains unverified. Real TTN creation, COD and tracking remain Final QA gates. [Audit, acceptance evidence and rollback](bug-04-novaposhta-integration.md). |
+| BUG-04 — Nova Poshta integration | Deployed and operator-accepted at `b63fdf260420c08f71d195bded79dcbf9f3a65e1`. Production browser smoke passed for Irpin, another city, branches, lockers, `Василя Стуса`, `Стуса`, locker 21403, switching delivery methods and cities, rapid input, and English. Pagination passed local automation and live directory verification. Manual Production pagination, real TTN, COD and tracking remain Final QA. The original incident remains unattributed. [Directory acceptance](bug-04-novaposhta-integration.md) · [Pre-launch handover](prelaunch-revenue-telegram.md). |
 | UX-11 / BUG-06 — Localized Form Validation | P2, pending. Show localized, context-specific validation and preserve editable values. An invalid profile phone currently restores the previous value and displays an unrelated expired-link error. |
 | UX-12 — Purchasable Variants Warning | Pending. Prominent admin warning for products without a purchasable variant combination. |
 | UX-13 — Customer Password Change | Pending. Audit and implement a visible password-change action in the account. |
 | UX-14 — Customer Email Change | Pending workflow investigation and manual verification. |
 | Batch 2.0 — Promo Codes | Pending. |
-| Launch Fixes | Legal pages, Google OAuth publication, Telegram customer comment and cancelled-order revenue analytics. |
+| REV-01 / Telegram customer comment | Local fixes complete, pending Production release review. Dashboard reports confirmed collections and Telegram new-order messages include the optional comment. [Implementation and acceptance](prelaunch-revenue-telegram.md). |
+| Launch Fixes | Legal pages and Google OAuth publication remain pending. |
 | Final QA | November 29–30, 2026. Comprehensive end-to-end QA and launch-blocking fixes, including separately authorized actual Monobank payment, refund, settlement and delivery acceptance. Checkout email requirement remains a launch decision. |
 | Store launch | December 1, 2026 target, subject to successful QA. |
 

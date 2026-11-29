@@ -105,7 +105,7 @@ add("focused", "cart", [
   ["CART-04", "QA-13", "Recover a temporary cart read failure without changing the persisted account cart."],
 ]);
 add("focused", "payment", [
-  ["REV-01", "QA-09", "Exclude cancelled order totals from the administrator revenue aggregate."],
+  ["REV-01", "QA-09", "Count only confirmed collections, preserving captured payments on cancelled orders until refund."],
   ["PAY-07", "QA-06/09/10", "Reject malformed or invalid Mono callbacks and apply a correctly signed success once despite duplicate and older notifications."],
 ]);
 add("focused", "delivery", [
@@ -121,7 +121,7 @@ add("focused", "performance", [
 ]);
 
 export const external = [
-  ["LIVE-01", "QA-06/07", "Real Nova Poshta locker search", "KNOWN FAIL", "Operator reported service unavailable (BUG-04). Mock results do not resolve it."],
+  ["LIVE-01", "QA-06/07", "Real Nova Poshta locker search", "PASS", "Operator accepted BUG-04 Production city, branch, locker, street and number searches. Manual Production pagination remains a separate Final QA item."],
   ["LIVE-02", "QA-04", "Real Google linking and mailbox ownership/email change", "BLOCKED", "Requires operator-approved Google and mailbox checks (QA-04.06 / UX-14)."],
   ["LIVE-03", "QA-06/09", "Live invoice, webhook delivery, refunds and settlement", "BLOCKED", "Requires operator-approved financial testing; also verify reconciliation scheduling."],
   ["LIVE-04", "QA-12/13/14", "Physical mobile devices", "NOT TESTED", "Desktop browser device emulation cannot establish physical-device results."],
@@ -131,8 +131,6 @@ export const external = [
 ].map(([id, qa, expected, status, actual]) => ({id, qa, area: "manual", expected, status, actual}));
 
 export const knownPriorities = {
-  "LIVE-01": "P1: live delivery blocker",
-  "REV-01": "P1: incorrect financial reporting",
   "CAT-03": "P2: admin discoverability",
   "PROFILE-01": "P2: localized validation and draft preservation",
   "PROFILE-02": "P2: account usability",

@@ -18,6 +18,7 @@ export type OrderForNotification = StatusSnapshot & {
   checkoutAcceptance?: string;
   createdAt?: Date; acceptedAt?: Date | null;
   customerPhone: string; shippingAddress: string; city: string; total: Money;
+  comment?: string | null;
   novaPoshtaCity?: string | null; novaPoshtaBranch?: string | null; shippingCost?: Money; deliveryMethod?: string | null;
   paymentMode?: string | null;
   items: { productName: string; optionsJson: string | null; quantity: number; price: Money }[];
@@ -29,6 +30,17 @@ const toneByStage: Record<string, EmailTone | undefined> = {
 };
 function siteUrl() {
   return (readServerEnv("NEXT_PUBLIC_SITE_URL") || readServerEnv("SITE_URL") || readServerEnv("NEXTAUTH_URL") || "https://www.3dkid.shop").replace(/\/$/, "");
+}
+
+const telegramBodyLimit = 3600;
+const telegramMessageLimit = 4096;
+const telegramCommentLimit = 800;
+
+function truncateTelegramText(text: string, limit: number) {
+  if (text.length <= limit) return text;
+  if (limit < 1) return "";
+  // Do not cut an emoji's UTF-16 surrogate pair in half.
+  return text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "") + "…";
 }
 
 export function renderNotification(event: NotificationEvent, order: OrderForNotification, locale: Locale = "ua", channel: NotificationChannel = "email") {
@@ -66,10 +78,15 @@ export function renderNotification(event: NotificationEvent, order: OrderForNoti
     labels.order, channel === "telegram" && event === "ORDER_CREATED" && order.checkoutAcceptance === "ACCEPTED" && order.paymentProvider === "mono" && order.paymentStatus === "PAID" && order.paidAt ? `${translations[locale].statuses.fields.payment}: ${t.paymentReceived}` : labels.payment, labels.delivery,
     order.novaPoshtaTtn ? `${t.tracking}: ${order.novaPoshtaTtn}` : null,
   ].filter((line): line is string => Boolean(line));
+  const comment = channel === "telegram" && event === "ORDER_CREATED" ? order.comment?.trim().replace(/\r\n?/g, "\n") : "";
+  const commentSection = comment ? `\n\n${t.customerComment}:\n${truncateTelegramText(comment, telegramCommentLimit)}` : "";
+  const telegramFooter = `\n${adminUrl}`;
+  const telegramBody = [title, ...context, order.customerName, order.customerPhone, order.city, order.shippingAddress,
+    ...items.map(({ name, quantity }) => `${name} × ${quantity}`)].join("\n");
+  const bodyBudget = Math.min(telegramBodyLimit, telegramMessageLimit - telegramFooter.length);
   const message = {
     subject: `${title} · ${reference} · 3D kid`,
-    telegram: [title, ...context, order.customerName, order.customerPhone, order.city, order.shippingAddress,
-      ...items.map(({ name, quantity }) => `${name} × ${quantity}`)].join("\n").slice(0, 3600) + `\n${adminUrl}`,
+    telegram: truncateTelegramText(telegramBody, bodyBudget - commentSection.length) + commentSection + telegramFooter,
     telegramKeyboard,
   };
   if (channel !== "email") return { ...message, html: "", text: "" };

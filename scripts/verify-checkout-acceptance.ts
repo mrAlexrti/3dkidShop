@@ -63,6 +63,8 @@ globalThis.fetch = async (input, init) => {
   }
   if (url === "https://api.telegram.org/botqa-bot-token/sendMessage") {
     const body = JSON.parse(String(init?.body)); telegramSends.push(body.text);
+    assert.equal(body.parse_mode, undefined);
+    assert.equal(body.entities, undefined);
     keyboards.push(body.reply_markup);
     if (transport === "retry") return Response.json({ ok: false, error_code: 429 }, { status: 429 });
     if (transport === "permanent") return Response.json({ ok: false, error_code: 403 }, { status: 403 });
@@ -96,7 +98,9 @@ const cron = sourceModule<typeof import("../src/app/api/cron/payments/route")>("
 const data = { customerName: "Isolated", customerSurname: "QA", customerEmail: "qa@example.invalid", customerPhone: "+380000000000", deliveryType: "np_warehouse", npCityName: "QA city", npWarehouseRef: "manual", npWarehouseAddress: "QA address", paymentMethod: "card_online" };
 const items: CartItem[] = [{ id: "p1", productId: "p1", name: "Forged", slug: "p1", image: "/images/placeholder.svg", price: .01, quantity: 1 }];
 const current = () => db.orders.at(-1)!;
-const submit = (key = crypto.randomUUID(), method = "card_online") => action.createOrder({ ...data, paymentMethod: method }, items, "en", key);
+const submit = (key = crypto.randomUUID(), method = "card_online", comment?: string) => action.createOrder({ ...data, paymentMethod: method, comment }, items, "en", key);
+const comment = "  Будь ласка, після 18:00.\r\nLeave at desk <b>&</b> [link](https://example.invalid) *ok*  ";
+const commentText = comment.trim().replace(/\r\n/g, "\n");
 function reset() {
   db.orders = []; db.notifications = []; db.events = []; db.collisions = 0; db.numberLocks = 0;
   db.products = [{ id: "p1", name: "Server product", price: "199.00", options: [], isActive: true, isOrderable: true, stock: 0 }];
@@ -148,7 +152,11 @@ async function verify() {
     "@/lib/prisma": { prisma: { product: { count: async () => 0 }, category: { count: async () => 0 }, order: {
       count: async (args: { where: unknown }) => { assertAcceptedQuery(args); return 0; },
       findMany: async (args: { where: unknown }) => { assertAcceptedQuery(args); return []; },
-      aggregate: async (args: { where: unknown }) => { assertAcceptedQuery(args); return { _sum: { total: 0 } }; },
+      aggregate: async (args: { where: unknown }) => {
+        assert.deepEqual(args.where, acceptance.confirmedCollectionOrderWhere);
+        adminQueries++;
+        return { _sum: { total: 0 } };
+      },
     } } },
   };
   await sourceModule<typeof import("../src/app/admin/page")>("src/app/admin/page.tsx", adminBindings).default();
@@ -237,11 +245,14 @@ async function verify() {
   assert.equal(db.orders.length, 1); assert.equal(creates, 1);
 
   for (const failure of ["retry", "unknown", "permanent"] as const) {
-    reset(); await submit(); await post(paid()); transport = failure; await runOutbox();
+    reset(); await submit(undefined, "card_online", comment); assert.equal(current().comment, comment);
+    await post(paid()); transport = failure; await runOutbox();
     const row = db.notifications.find((entry) => entry.channel === "telegram")!;
     assert.equal(row.state, failure === "retry" ? "RETRY" : "UNKNOWN");
     transport = "ok"; await outbox.recoverNotificationOutbox(new Date(Date.now() + 120000));
     assert.equal(telegramSends.length, failure === "retry" ? 2 : 1);
+    assert.ok(telegramSends.every(text => text.includes(`Коментар клієнта:\n${commentText}`)));
+    if (failure === "retry") assert.equal(telegramSends[0], telegramSends[1]);
     if (failure !== "retry") assert.equal(row.state, "UNKNOWN");
   }
   reset(); await submit(); await post(paid()); settingsFail = true; await runOutbox(); assert.equal(telegramSends.length, 0);
@@ -281,7 +292,21 @@ async function verify() {
   assert.equal(new Set(db.orders.map((row) => row.number)).size, 2); assert.ok(db.orders.every((row) => row.number)); assert.equal(pending.status, "PENDING");
   reset(); db.orders = [{ id: "historical", number: "3DK-OLD", checkoutAcceptance: "LEGACY", paymentReference: null, paymentProvider: null, paymentErrorCode: null }];
   assert.equal(acceptance.isOperationalOrder(db.orders[0]), true);
-  const cod = await submit(crypto.randomUUID(), "cash_on_delivery"); assert.ok(cod.success && !cod.payment); assert.equal(current().number, "0001"); assert.equal(creates, 0); assert.equal(telegramSends.length, 1);
+  const cod = await submit(crypto.randomUUID(), "cash_on_delivery", comment); assert.ok(cod.success && !cod.payment); assert.equal(current().number, "0001"); assert.equal(creates, 0); assert.equal(telegramSends.length, 1);
+  assert.equal(current().comment, comment);
+  assert.ok(telegramSends[0].includes(`Коментар клієнта:\n${commentText}`));
+  const orderForComment = current() as unknown as import("../src/lib/notifications/templates").OrderForNotification;
+  const render = (value: string | undefined) => templates.renderNotification("ORDER_CREATED", { ...orderForComment, comment: value }, "en", "telegram").telegram;
+  assert.ok(render(comment).includes(`Customer comment:\n${commentText}`));
+  for (const blank of [undefined, " \n\t "]) assert.ok(!render(blank).includes("Customer comment"));
+  const long = templates.renderNotification("ORDER_CREATED", {
+    ...orderForComment, comment: "😊".repeat(3000), items: [{ productName: "😊".repeat(3000), optionsJson: null, quantity: 1, price: 1 }],
+  }, "en", "telegram").telegram;
+  assert.ok(long.includes("Customer comment:\n😊") && long.endsWith("/admin/orders/" + orderForComment.id));
+  assert.ok(long.length <= 4096 && !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u.test(long));
+  const otherEvent = templates.renderNotification("ORDER_CONFIRMED", orderForComment, "en", "telegram");
+  const emailEvent = templates.renderNotification("ORDER_CREATED", orderForComment, "en", "email");
+  assert.ok(!otherEvent.telegram.includes(commentText) && !emailEvent.html.includes("Leave at desk"));
   assert.match(JSON.stringify(keyboards[0]), /oc1:/); assert.match(JSON.stringify(keyboards[0]), /ox1:/);
   assert.ok(telegramSends[0].includes("Підтвердити") === false, "Actions belong in keyboard");
   assert.ok(telegramSends[0].includes(`Створено: ${dates.formatManagerDateTime(current().createdAt as Date)}`));
