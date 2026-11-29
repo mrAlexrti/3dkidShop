@@ -38,11 +38,18 @@ function useLookup<T extends { Ref: string }>(delay: number) {
       const request = new AbortController();
       controller.current = request;
       try {
-        const response = await fetch("/api/novaposhta", {
+        const send = () => fetch("/api/novaposhta", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ...body, methodProperties: { ...body.methodProperties, Page: page } }), signal: request.signal,
         });
-        const data = await response.json();
+        let response = await send();
+        let data = await response.json();
+        if (response.status === 429 && data.error === "NP_PROVIDER_RATE_LIMIT") {
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          if (request.signal.aborted || requestGeneration !== generation.current) return;
+          response = await send();
+          data = await response.json();
+        }
         if (!response.ok || !data.success || !Array.isArray(data.data)) throw new Error("NP_LOOKUP_FAILED");
         if (request.signal.aborted || requestGeneration !== generation.current) return;
         if (data.pageKey && pages.current.has(data.pageKey) && (data.hasMore || data.limited)) {

@@ -22,6 +22,7 @@ globalThis.fetch = async (url, init) => {
   assert.equal(apiKey, "synthetic-bug04");
   if (mode === "timeout") throw new DOMException("mock deadline", "TimeoutError");
   if (mode === "provider failure") return Response.json({ success: false, errors: ["synthetic private diagnostic"] });
+  if (mode === "throttle") return Response.json({ success: false, data: [], errorCodes: ["20000401501"], info: ["Try again after 0.5 seconds"] });
   if (mode === "broken envelope") return Response.json({ success: true });
   if (mode === "broken row") return Response.json({ success: true, data: [{ Ref: ref(2) }] });
   if (calledMethod === "searchSettlements") {
@@ -73,6 +74,11 @@ async function verify() {
     assert.equal(response.status, status);
     assert.equal((await response.json()).success, false);
   }
+  mode = "throttle";
+  const throttled = await search(1);
+  assert.equal(throttled.status, 429);
+  assert.equal(throttled.headers.get("Retry-After"), "1");
+  assert.equal((await throttled.json()).error, "NP_PROVIDER_RATE_LIMIT");
   assert.equal((await post("getWarehouses", { CityRef: "manual" })).status, 400);
   assert.notEqual(translations.ua.checkout.lookup.noLockers, translations.en.checkout.lookup.noLockers);
   assert.notEqual(translations.ua.statuses.waybill.review, translations.en.statuses.waybill.review);
@@ -111,7 +117,10 @@ async function verifyStaleLookup() {
   await wait();
   assert.equal(requests.length, 2);
   assert.equal(requests[0].signal?.aborted, true);
-  requests[1].deliver(response(9, NP_LOCKER_TYPE));
+  requests[1].deliver(Response.json({ success: false, error: "NP_PROVIDER_RATE_LIMIT" }, { status: 429 }));
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  assert.equal(requests.length, 3);
+  requests[2].deliver(response(9, NP_LOCKER_TYPE));
   await new Promise(resolve => setImmediate(resolve));
   requests[0].deliver(response(8, NP_WAREHOUSE_TYPE));
   await new Promise(resolve => setImmediate(resolve));

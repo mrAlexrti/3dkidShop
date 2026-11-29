@@ -208,10 +208,17 @@ export async function POST(req: Request) {
       redirect: "error",
       signal: AbortSignal.timeout(6000),
     });
-    const data = await response.json();
+    const data = response.status === 429 ? null : await response.json();
 
+    if (response.status === 429 || (Array.isArray(data?.errorCodes) && data.errorCodes.some(
+      (code: unknown) => code === "20000401501" || code === 20000401501,
+    ))) {
+      return NextResponse.json({ success: false, error: "NP_PROVIDER_RATE_LIMIT" }, {
+        status: 429, headers: { "Retry-After": "1" },
+      });
+    }
     if (!response.ok || data?.success !== true || !Array.isArray(data.data)) {
-      return NextResponse.json({ success: false, error: "NP_PROVIDER_FAILURE" }, { status: response.status === 429 ? 429 : 502 });
+      return NextResponse.json({ success: false, error: "NP_PROVIDER_FAILURE" }, { status: 502 });
     }
     return NextResponse.json({ success: true, ...directoryResult(body, data.data) });
   } catch (error) {
