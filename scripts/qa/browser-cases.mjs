@@ -566,6 +566,78 @@ export async function runCase(id, browser) {
     return pass("In UA and EN, date field constraints show the app locale, focus and clear in place. The server still reports an invalid date range.");
   }
 
+  if (id === "UX-15-16") {
+    const productId = "qa_product";
+    const productPath = "/product/qa-cat";
+    const editor = "/admin/products/qa_product/edit";
+    const form = "#admin-content form";
+    const credit = "#product-designer";
+    const designer = "<Fixture & Studio>";
+    const key = "3dkid:designer";
+    const existing = await db.productAttribute.create({ data: { productId, key: "Fixture characteristic", value: "Keep this" } });
+    await db.product.update({ where: { id: productId }, data: { descriptionEn: "Synthetic fixture" } });
+    await db.productImage.update({ where: { id: "qa_photo" }, data: { url: origin + "/images/placeholder.svg" } });
+    const initialOrders = await db.order.count();
+
+    await localized(1280, "en");
+    await go(productPath);
+    assert.equal(await evaluate("!!document.querySelector('.sf-product-designer')"), false);
+    await admin();
+    await go(editor);
+    await textIncludes("Product designer", 'label[for="product-designer"]');
+    assert.equal(await read(credit, "value"), "");
+    await fill(credit, "x".repeat(121));
+    await submit(form);
+    await until(async () => await read(credit, "ariaInvalid") === "true", "overlength attribution rejection");
+    assert.equal(await db.productAttribute.count({ where: { productId, key } }), 0);
+    await fill(credit, "  " + designer + "  ");
+    await submit(form);
+    await path("/admin/products");
+    const saved = await db.productAttribute.findMany({ where: { productId, key }, select: { value: true } });
+    assert.deepEqual(saved, [{ value: designer }]);
+
+    for (const [locale, width, period, transit, attribution] of [
+      ["en", 1280, "2–4 business days after order confirmation", "Carrier transit time is additional.", "Designed by "],
+      ["ua", 390, "2–4 робочі дні після підтвердження замовлення", "Час доставки перевізником додається до цього строку.", "Дизайн — "],
+    ]) {
+      await localized(width, locale);
+      await go(productPath);
+      await textIncludes(attribution + designer, ".sf-product-designer");
+      assert.equal(await evaluate("document.querySelector('.sf-product-designer').childElementCount"), 0);
+      await textIncludes(period, ".sf-product-lead-time");
+      await textIncludes(transit, ".sf-product-lead-time");
+      await textIncludes("Keep this", ".sf-characteristics");
+      assert.equal(await evaluate("document.querySelector('.sf-product-lead-time').previousElementSibling.classList.contains('sf-product-options')"), true);
+      assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+      await go("/delivery-payment");
+      await textIncludes(period, "section[aria-labelledby=manufacturing-heading]");
+      await textIncludes(transit, "section[aria-labelledby=manufacturing-heading]");
+      assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+
+      if (locale === "en") await addFixtureProduct();
+      await go("/checkout");
+      const panel = "section[aria-labelledby=checkout-lead-time-heading]";
+      await textIncludes(period, panel);
+      await textIncludes(transit, panel);
+      assert.equal(await evaluate("document.querySelector('#checkout-lead-time-heading').closest('section').nextElementSibling.matches('button[type=submit]')"), true);
+      assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+      await submit(".sf-checkout-form");
+      await textIncludes(locale === "en" ? "Enter your first name" : "Введіть ім’я".replace("’", "'"), "#customerName-error");
+    }
+    await go(editor);
+    await textIncludes("Автор дизайну", 'label[for="product-designer"]');
+    assert.equal(await read(credit, "value"), designer);
+    await fill(credit, "");
+    await submit(form);
+    await path("/admin/products");
+    await go(productPath);
+    assert.equal(await evaluate("!!document.querySelector('.sf-product-designer')"), false);
+    assert.equal(await db.productAttribute.count({ where: { productId, key } }), 0);
+    assert.equal((await db.productAttribute.findUniqueOrThrow({ where: { id: existing.id } })).value, "Keep this");
+    assert.equal(await db.order.count(), initialOrders);
+    return pass("UA and EN product, checkout and delivery copy passed on mobile and desktop. Administrator attribution saved, rendered as text, validated and cleared. Checkout validation and existing characteristics were preserved.");
+  }
+
   if (id === "CAT-03") {
     await localized(1280, "en");
     await go("/login");

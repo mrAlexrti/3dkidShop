@@ -7,6 +7,17 @@ export type Locale = "ua" | "en";
 export const translations = {
   ua: {
     account: customerCopy.ua,
+    madeToOrder: {
+      title: "Виготовлення на замовлення",
+      compact: "Виготовляємо на замовлення. Підготуємо до відправлення за 2–4 робочі дні після підтвердження замовлення.",
+      detail: "Виготовлення та підготовка до відправлення займають 2–4 робочі дні після підтвердження замовлення.",
+      transit: "Час доставки перевізником додається до цього строку.",
+    },
+    productDesigner: {
+      credit: (name: string) => "Дизайн — " + name,
+      field: "Автор дизайну",
+      help: "Необов’язково. Ім’я відображається на сторінці товару.",
+    },
     seo: seoCopy.ua,
     filamentSummary: { groups: "Групи", alternatives: "Альтернативні філаменти", none: "Філаменти не налаштовано", ready: "Матеріали доступні", blocked: "Матеріали недоступні", blocking: "Заблоковані групи", up: "Вище", down: "Нижче" },
     filaments: {"title":"Філаменти","create":"Додати філамент","edit":"Редагувати філамент","manufacturer":"Виробник","series":"Серія","material":"Матеріал","color":"Колір","hex":"HEX кольору","availability":"Доступність","available":"Доступний","unavailable":"Недоступний","enable":"Зробити доступним","disable":"Зробити недоступним","search":"Пошук","all":"Усі","filter":"Фільтрувати","empty":"Філаменти не знайдено.","requirements":"Філаменти для варіантів","help":"Кожна група має містити хоча б один доступний філамент. Філаменти в межах однієї групи взаємозамінні.","blocked":"Немає доступного філаменту в цій групі","ready":"У групі є доступний філамент","manual":"Варіант вимкнено вручну","productDisabled":"Товар приховано або вимкнено для замовлення","addGroup":"Додати групу","removeGroup":"Прибрати групу","alternative":"Альтернативні філаменти","addAlternative":"Додати альтернативу","removeAlternative":"Прибрати альтернативу","choose":"Оберіть філамент","copy":"Скопіювати вимоги з варіанта","none":"Вимоги до філаментів не задано"},
@@ -520,6 +531,17 @@ export const translations = {
 
   en: {
     account: customerCopy.en,
+    madeToOrder: {
+      title: "Made to order",
+      compact: "Made to order. Ready to dispatch in 2–4 business days after order confirmation.",
+      detail: "Manufacturing and preparation for dispatch take 2–4 business days after order confirmation.",
+      transit: "Carrier transit time is additional.",
+    },
+    productDesigner: {
+      credit: (name: string) => "Designed by " + name,
+      field: "Product designer",
+      help: "Optional. The name appears on the product page.",
+    },
     seo: seoCopy.en,
     filamentSummary: { groups: "Groups", alternatives: "Filament alternatives", none: "Filaments not configured", ready: "Materials available", blocked: "Materials unavailable", blocking: "Blocking groups", up: "Move up", down: "Move down" },
     filaments: {"title":"Filaments","create":"Add filament","edit":"Edit filament","manufacturer":"Manufacturer","series":"Series","material":"Material","color":"Color","hex":"Color HEX","availability":"Availability","available":"Available","unavailable":"Unavailable","enable":"Make available","disable":"Make unavailable","search":"Search","all":"All","filter":"Filter","empty":"No filaments found.","requirements":"Variant filament requirements","help":"Every group needs at least one available filament. Filaments within a group are alternatives.","blocked":"No available filament in this group","ready":"An alternative is available","manual":"Variant disabled manually","productDisabled":"Product is hidden or unavailable to order","addGroup":"Add group","removeGroup":"Remove group","alternative":"Alternative filaments","addAlternative":"Add alternative","removeAlternative":"Remove alternative","choose":"Choose a filament","copy":"Copy requirements from a variant","none":"No filament requirements"},

@@ -14,6 +14,7 @@ import { needsColor, needsSize, productConfiguration, usableCombination } from "
 import { adminAvailabilityVariantInclude, variantFilamentSummary } from "@/lib/product-query";
 import { variantHistoryPage } from "@/lib/admin-variant-history";
 import { nativeVariantWritesEnabled } from "@/lib/variant-rollout";
+import { getProductDesigner, productDesignerKey } from "@/lib/product-designer";
 
 export default async function EditProductPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams?: Promise<{ historyPage?: string }> }) {
   await requireAdmin();
@@ -21,7 +22,12 @@ export default async function EditProductPage({ params, searchParams }: { params
   const locale = await getLocale();
   const t = translations[locale];
   const [product, categories] = await Promise.all([
-    prisma.$transaction((tx) => tx.product.findUnique({ where: { id }, include: { images: { orderBy: [{ order: "asc" }, { id: "asc" }] }, options: { include: { values: true } }, variants: { include: adminAvailabilityVariantInclude } } }), { isolationLevel: "RepeatableRead" }),
+    prisma.$transaction((tx) => tx.product.findUnique({ where: { id }, include: {
+      images: { orderBy: [{ order: "asc" }, { id: "asc" }] },
+      options: { include: { values: true } },
+      variants: { include: adminAvailabilityVariantInclude },
+      attributes: { where: { key: productDesignerKey }, orderBy: { id: "asc" }, take: 1 },
+    } }), { isolationLevel: "RepeatableRead" }),
     getCategoryTree(),
   ]);
 
@@ -80,6 +86,7 @@ export default async function EditProductPage({ params, searchParams }: { params
             slug: product.slug,
             description: product.description,
             descriptionEn: product.descriptionEn,
+            designer: getProductDesigner(product.attributes),
             materials: product.materials, materialsEn: product.materialsEn, materialsDivider: product.materialsDivider,
             price: Number(product.price),
             oldPrice: product.oldPrice ? Number(product.oldPrice) : null,

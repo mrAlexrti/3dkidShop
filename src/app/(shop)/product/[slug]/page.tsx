@@ -8,6 +8,7 @@ import type { Metadata } from "next";
 import { ProductGallery } from "@/components/product/product-gallery";
 import { ProductSelectionProvider } from "@/components/product/product-selection";
 import { ProductMaterials } from "@/components/product/product-materials";
+import { getProductDesigner, productDesignerKey } from "@/lib/product-designer";
 import { ProductDescription } from "@/components/product/product-description";
 import { ProductOptions } from "@/components/product/product-options";
 import { FavoriteButton } from "@/components/product/favorite-button";
@@ -30,7 +31,7 @@ const getProduct = cache(async (rawSlug: string) => {
   } catch {
     notFound();
   }
-  const include = { ...publicProductInclude, attributes: true, category: true };
+  const include = { ...publicProductInclude, attributes: { orderBy: { id: "asc" as const } }, category: true };
   const { product, related } = await prisma.$transaction(async (tx) => {
     const exact = await tx.product.findUnique({ where: { slug }, include });
     if (!exact) {
@@ -78,6 +79,8 @@ export default async function ProductPage({
   const productDescription = getProductDescription(product, locale);
   const t = translations[locale];
   const categoryName = getCategoryName(product.category, locale);
+  const designer = getProductDesigner(product.attributes);
+  const characteristics = product.attributes.filter(attribute => attribute.key !== productDesignerKey);
 
   return (
     <div className="sf-product-page container-shop py-10">
@@ -101,6 +104,7 @@ export default async function ProductPage({
 
           <ProductDescription text={productDescription} />
           <ProductMaterials product={product} locale={locale} />
+          {designer && <p className="sf-product-designer mt-2 break-words text-sm text-ink/70">{t.productDesigner.credit(designer)}</p>}
 
           <ProductOptions
             productId={product.id}
@@ -113,11 +117,13 @@ export default async function ProductPage({
             configuration={configuration}
           />
 
-          {product.attributes.length > 0 && (
+          {productOffer(product).isOrderable && <p className="sf-product-lead-time mt-3 text-sm text-ink/70">{t.madeToOrder.compact} {t.madeToOrder.transit}</p>}
+
+          {characteristics.length > 0 && (
             <div className="mt-8 border-t border-pink-100 pt-6">
               <h3 className="mb-3 text-sm font-semibold">{t.product.characteristics}</h3>
               <dl className="sf-characteristics space-y-2 text-sm">
-                {product.attributes.map((attr) => (
+                {characteristics.map((attr) => (
                   <div
                     key={attr.id}
                     className="flex justify-between border-b border-dashed border-ink/10 pb-2"

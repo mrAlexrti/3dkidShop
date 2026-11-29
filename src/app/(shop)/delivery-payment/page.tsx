@@ -12,9 +12,13 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function DeliveryPaymentPage() {
-  const { pages: { deliveryPayment: page } } = await getT();
+  const { madeToOrder, pages: { deliveryPayment: page } } = await getT();
   return <article className="sf-shell sf-information">
     <h1>{page.title}</h1>
+    <section aria-labelledby="manufacturing-heading">
+      <h2 id="manufacturing-heading">{madeToOrder.title}</h2>
+      <p>{madeToOrder.detail}</p><p>{madeToOrder.transit}</p>
+    </section>
     <section aria-labelledby="delivery-heading">
       <h2 id="delivery-heading">{page.deliveryTitle}</h2>
       <p>{page.delivery}</p><p>{page.cost}</p>

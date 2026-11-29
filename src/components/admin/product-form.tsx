@@ -13,6 +13,7 @@ import type { ProductPhoto } from "@/lib/product-gallery-admin";
 import type { LegacySize, SizeVariant } from "@/lib/product-variants";
 import { VariantEditor, draftHasUsableCombination, initialConfigurationDraft } from "./variant-editor";
 import type { ProductConfiguration, OptionMode } from "@/lib/product-configuration";
+import { productDesignerMaxLength } from "@/lib/product-designer";
 
 type ProductDefaults = {
   optionMode?: OptionMode;
@@ -27,6 +28,7 @@ type ProductDefaults = {
   slug?: string;
   description?: string;
   descriptionEn?: string | null;
+  designer?: string;
   materials?: string | null;
   materialsEn?: string | null;
   materialsDivider?: string | null;
@@ -111,6 +113,13 @@ export function ProductForm({
       </div>
 
       <MaterialsFields defaults={defaults} />
+      <div>
+        <label htmlFor="product-designer" className="mb-1 block text-sm font-medium">{t.productDesigner.field}</label>
+        <input id="product-designer" name="designer" maxLength={productDesignerMaxLength} defaultValue={defaults?.designer ?? ""}
+          aria-describedby="product-designer-help" className={inputClass} />
+        <p id="product-designer-help" className="mt-1 text-xs text-ink/60">{t.productDesigner.help}</p>
+        <AdminFieldError name="designer" />
+      </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>

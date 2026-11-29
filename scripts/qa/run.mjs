@@ -61,8 +61,9 @@ const browserCases = selected.filter(row => row.group === "focused").map(row => 
 const fixtureCases = selected.filter(row => row.group === "fixture").map(row => row.id);
 const accountOnly = selected.every(row => row.group === "account-security" ||
   (row.group === "focused" && ["auth", "account"].includes(row.area)));
+const leadTimeAndAttributionOnly = selected.every(row => row.id === "UX-15-16");
 // Existing shared journeys are integration groups. Filtering retains every assertion in the group.
-const childArgs = ["scripts/rehearse-batch19-customer-account.mjs", ...(accountOnly ? [] : ["--commerce-regression"]), "--ux07", "--seo01", "--brand01a",
+const childArgs = ["scripts/rehearse-batch19-customer-account.mjs", ...(accountOnly || leadTimeAndAttributionOnly ? [] : ["--commerce-regression"]), "--ux07", "--seo01", "--brand01a",
   `--qa-run=${run}`, `--qa-stages=${stages.join(",")}`, `--qa-cases=${browserCases.join(",")}`, `--qa-fixtures=${fixtureCases.join(",")}`];
 if (!stages.includes("browser") && !browserCases.length) childArgs.push("--database-only");
 if (perfLabel) childArgs.push(`--perf-label=${perfLabel}`);

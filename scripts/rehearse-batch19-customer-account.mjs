@@ -217,7 +217,7 @@ try {
     REVOKE ALL ON SCHEMA ops02_guard FROM PUBLIC;
     GRANT USAGE ON SCHEMA ops02_guard TO app_3dkid;
     GRANT SELECT ON ops02_guard.identity TO app_3dkid;`]);
-  if (qaCases.includes("CAT-03")) {
+  if (qaCases.some(id => id === "CAT-03" || id === "UX-15-16")) {
     // Match the catalog grants in development/baseline-pre-cart.sql for this
     // guarded disposable database. The older account fixture grants only name updates.
     await sql(["-c", `DO $$ BEGIN
@@ -227,7 +227,7 @@ try {
       THEN RAISE EXCEPTION 'CATALOG_QA_LOCAL_ONLY'; END IF;
     END $$;
     GRANT INSERT, UPDATE, DELETE ON public."Product", public."ProductImage", public."ProductOption",
-      public."ProductOptionValue", public."ProductVariant", public."ProductVariantSelection" TO app_3dkid;`]);
+      public."ProductOptionValue", public."ProductVariant", public."ProductVariantSelection", public."ProductAttribute" TO app_3dkid;`]);
   }
   const runtime = `postgresql://app_3dkid@127.0.0.1:${port}/${database}?schema=public&connection_limit=6`;
   env.DATABASE_URL = runtime;

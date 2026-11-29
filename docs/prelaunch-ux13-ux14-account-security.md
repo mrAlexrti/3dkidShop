@@ -1,4 +1,4 @@
-# UX-13 / UX-14 account security release review
+# UX-13 / UX-14 account security Production release
 
 Local branch `feat/prelaunch-ux13-ux14-account-security` starts at approved Production SHA `26e49b0ee435852021a4cf41a77a48b7f096019d`. The operator passed all eight prior UX-11 / BUG-06 / UX-12 scenarios in Production. [Roadmap](roadmap.md) · [Prior acceptance](prelaunch-ux11-ux12.md#production-operator-acceptance)
 
@@ -33,11 +33,18 @@ The helper text now reads **Номер телефону використовує
 - Guarded rerun `1a7d95b3-eeeb-41ec-98c9-e847e862d178` passed `ACCOUNT-EMAIL`. The first run retained a deliberately forged OAuth state flag across browser fixture steps. The rerun isolated the flag to its intended negative case. The corrected case verified mock PKCE, state, nonce, collision rejection, deliberate linking, mailbox-protected Google-only password setup, the two-mailbox sequence, a mocked Resend 422, replay rejection and a notice to the previous mailbox. The same Google subject signed in after both email and password changes, and the existing customer ID, cart, favorite, order ownership and historical email snapshot were preserved.
 - Browser and provider results used synthetic accounts, Edge Chromium, mocked Google and Resend, and loopback-only PostgreSQL. Real Google linking, mailbox delivery and UX-14 acceptance remain separate operator gates. Firefox, WebKit and physical-device behavior remain unverified.
 
-## Operator smoke after release authorization
+## Production release evidence
 
-1. With an authorized test customer, check password validation, current-password rejection, completion, previous-session rejection, and signing in with the new password.
-2. With controlled old and new mailboxes, verify both email stages, the old-address notice, and signing in by the new address. Check that a superseded link is rejected.
-3. With a controlled Google identity, check deliberate linking, verified-mailbox password setup, and continued Google sign-in after the profile email changes. Real mailbox and Google acceptance must be scheduled separately.
+- Git preflight passed. The clean candidate `3895f8a5b6149cd3a9396e64f16d16359d1e4756` directly descended from `26e49b0ee435852021a4cf41a77a48b7f096019d`. The fetched Production ref and Vercel's successful Production record agreed with the baseline asset served publicly. The diff was limited to the approved account changes, tests and documentation. A normal fast-forward push updated only `redesign-3dkid-v2`. Independent post-push reads confirmed the exact candidate.
+- Vercel reported Production success at **20:39:55 UTC on November 29, 2026**, with a Vercel-authored GitHub Production success status at 20:39:56 UTC. The exact deployed SHA is `3895f8a5b6149cd3a9396e64f16d16359d1e4756`. Vercel deployment ID `dpl_D1t4sGTCqr5x5AnzBUEjfPMYiE9s` and GitHub Production deployment `8151090431` identify this release. [Vercel record](https://vercel.com/3dkid-shop/3dkid-shop-y8ut/D1t4sGTCqr5x5AnzBUEjfPMYiE9s) · [Deployment URL](https://3dkid-shop-y8ut-fac8y95sm-3dkid-shop.vercel.app)
+- Public HTTP smoke passed in Ukrainian and English. The homepage, catalog, customer sign-in and administrator login each returned HTTP 200 with localized headings and no obvious error or unexpected challenge. Anonymous `/account` returned HTTP 200 with the expected Next.js streamed redirect to `/account/sign-in`. The public asset `/_next/static/chunks/4658-f90f68bbca658dbf.js` contained the new phone helper and email-confirmation copy. Responses showed `fra1`. The operator subsequently completed authenticated Production acceptance. [Production storefront](https://www.3dkid.shop)
+- **Request previously issued pending email-change links again.** The new flow uses a revised proof context. Both mailbox confirmations must come from a new request.
+- The previous deployment remains the rollback candidate. Before any rollback, assess both proof formats, pending requests and the live session state. Preserve revocations and consumed proofs. The older implementation can recognize unexpired legacy proofs, so verify how to keep those invalidated before restoring it. [Previous Vercel deployment](https://vercel.com/3dkid-shop/3dkid-shop-y8ut/8NaTG42ZoGWrG1utEBPJhYscj2Ee)
+- The release applied no migration, secret or configuration changes. Vercel and Neon Frankfurt, `DATABASE_URL`, the restricted database role, the Cloudflare recovery Worker, the `*/20 * * * *` cron and inactive Nova Poshta synchronization were preserved. The release evidence and roadmap were updated locally in the detached `coverage/prelaunch-ux13-ux14/release-evidence` worktree.
+
+## Production operator acceptance
+
+**COMPLETE · OPERATOR ACCEPTED.** The operator reported 14/14 Production scenarios passed, including real mailbox confirmations, password change, old-password rejection, sign-in with the new email and sign-in through a previously linked Google account. Public Google OAuth access for ordinary customers remains a launch gate.
 
 No schema migration, new secret, dependency or configuration change is required. Production infrastructure, schedules and all other Final QA gates were preserved. [Roadmap](roadmap.md)
 

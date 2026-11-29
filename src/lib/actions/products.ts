@@ -19,6 +19,7 @@ import { lockProductConfiguration, flushVariantConstraints } from "@/lib/variant
 import { moneyMinorUnits } from "@/lib/payments/money";
 import { materialsFields } from "@/lib/product-materials";
 import { nativeVariantWritesEnabled } from "@/lib/variant-rollout";
+import { productDesignerMaxLength, saveProductDesigner } from "@/lib/product-designer";
 
 const money = z.preprocess((value) => typeof value === "string" && moneyMinorUnits(value) === null ? NaN : value,
   z.coerce.number().finite().positive().max(99999999.99).refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < .000001));
@@ -26,6 +27,7 @@ const productSchema = z.object({
   ...materialsFields,
   name: z.string().trim().min(2), nameEn: z.string().trim().min(2), slug: productSlugSchema,
   description: z.string().min(5), descriptionEn: z.string().trim().min(5),
+  designer: z.string().trim().max(productDesignerMaxLength).optional(),
   price: money, oldPrice: z.preprocess((value) => value === "" ? null : value, money.optional().nullable()),
   isOrderable: z.boolean(), categoryId: z.string().min(1), imageUrl: httpMediaUrl.optional(),
   images: z.preprocess((value) => boundedJson(value), galleryInputSchema.optional()),
@@ -69,7 +71,7 @@ export async function createProduct(formData: FormData): Promise<ProductSaveResu
   await requireAdmin();
   const parsed = parseProduct(formData); if (!parsed.data) return parsed.error;
   if (parsed.data.configuration && !nativeVariantWritesEnabled()) return { error: "validation", fieldErrors: { configuration: "nativeDisabled" } };
-  const { images, imageUrl, imagesSnapshot: _snapshot, variants, configuration, variantRevision: _revision, ...data } = parsed.data;
+  const { images, imageUrl, imagesSnapshot: _snapshot, variants, configuration, variantRevision: _revision, designer, ...data } = parsed.data;
   void _snapshot;
   void _revision;
   if (images?.some((image) => image.id)) return { error: "validation", fieldErrors: { images: "galleryOwnership" } };
@@ -79,6 +81,7 @@ export async function createProduct(formData: FormData): Promise<ProductSaveResu
       await lockMediaWrites(tx);
       await assertMediaAttachable(tx, [...photos.map((image) => image.url), data.hoverGifUrl, data.description, data.descriptionEn, data.materials, data.materialsEn]);
       const product = await tx.product.create({ data });
+      if (designer) await saveProductDesigner(tx, product.id, designer);
       const valueIds = configuration ? await syncProductConfiguration(tx, product.id, configuration) : undefined;
       if (!configuration) await syncProductSizes(tx, product.id, variants ?? []);
       await syncProductGallery(tx, product.id, photos, valueIds);
@@ -95,7 +98,7 @@ export async function updateProduct(id: string, formData: FormData): Promise<Pro
     if (!existing) return { error: "notFound" };
     const parsed = parseProduct(formData, existing.slug); if (!parsed.data) return parsed.error;
     if (parsed.data.configuration && !nativeVariantWritesEnabled()) return { error: "validation", fieldErrors: { configuration: "nativeDisabled" } };
-    const { images, imageUrl, imagesSnapshot, variants, configuration, variantRevision, ...data } = parsed.data;
+    const { images, imageUrl, imagesSnapshot, variants, configuration, variantRevision, designer, ...data } = parsed.data;
     await prisma.$transaction(async (tx) => {
       await lockMediaWrites(tx);
       await lockProductConfiguration(tx, id);
@@ -108,6 +111,7 @@ export async function updateProduct(id: string, formData: FormData): Promise<Pro
       const nextUrls = images?.map((image) => image.url) ?? [imageUrl!, ...previous.images.slice(1).map((image) => image.url)];
       await assertMediaAttachable(tx, [...nextUrls, data.hoverGifUrl, data.description, data.descriptionEn, data.materials, data.materialsEn]);
       await tx.product.update({ where: { id }, data });
+      await saveProductDesigner(tx, id, designer);
       const valueIds = configuration ? await syncProductConfiguration(tx, id, configuration) : undefined;
       if (!configuration && variants !== undefined) await syncProductSizes(tx, id, variants);
       if (images) await syncProductGallery(tx, id, images, valueIds);

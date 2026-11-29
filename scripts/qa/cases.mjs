@@ -120,6 +120,7 @@ add("focused", "delivery", [
 ]);
 add("focused", "catalog", [
   ["CAT-03", "QA-11", "Disable purchase and provide a prominent admin warning when no variant can be sold."],
+  ["UX-15-16", "QA-06/11/12", "Render the localized lead time and optional design credit, and edit the credit through the administrator form."],
 ]);
 add("focused", "admin", [
   ["ADMIN-FILTER", "QA-09/10", "Localize date field constraints and preserve the payment filters' server-side date range validation."],

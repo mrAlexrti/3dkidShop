@@ -474,6 +474,10 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
         />
       </section>
 
+      <section aria-labelledby="checkout-lead-time-heading" className="rounded-xl border border-pink-100 bg-white/70 p-4 text-sm text-ink/80">
+        <h2 id="checkout-lead-time-heading" className="font-semibold text-ink">{t.madeToOrder.title}</h2>
+        <p className="mt-1">{t.madeToOrder.detail} {t.madeToOrder.transit}</p>
+      </section>
       <Button type="submit" size="lg" className="w-full text-base" disabled={submitting || !ready()}>
         {submitting ? (
           <><Loader2 size={18} className="animate-spin" /> {c.submitting}</>

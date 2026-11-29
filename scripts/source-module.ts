@@ -19,6 +19,7 @@ import * as variantHistory from "../src/lib/admin-variant-history";
 import * as money from "../src/lib/payments/money";
 import * as rollout from "../src/lib/variant-rollout";
 import * as materials from "../src/lib/product-materials";
+import * as designer from "../src/lib/product-designer";
 import * as npSelection from "../src/lib/np-selection";
 import * as npWarehouseTypes from "../src/lib/np-warehouse-types";
 import * as npShipment from "../src/lib/np-shipment";
@@ -53,7 +54,7 @@ export function sourceModule<T>(file: string, bindings: Record<string, unknown>)
     "@/lib/actions/require-admin": { requireAdmin: async () => {} },
     "./favorite-button": { FavoriteButton: () => null },
     "@/components/product/favorite-button": { FavoriteButton: () => null },
-    "@/lib/product-materials": materials, "./confirm-button": confirmations,
+    "@/lib/product-materials": materials, "@/lib/product-designer": designer, "./confirm-button": confirmations,
     "@/components/product/product-materials": { ProductMaterials },
     "./materials-fields": { MaterialsFields: () => null },
     "./use-mobile-card-animation": { useMobileCardAnimation: () => false },
