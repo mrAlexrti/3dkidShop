@@ -56,6 +56,110 @@ assert.equal(ownerURL.host + ownerURL.pathname, runtime.host + runtime.pathname)
 assert.equal(ownerURL.username, "batch18a_qa");
 const owner = new PrismaClient({ datasourceUrl: ownerURL.href });
 
+async function verifyCredentialChanges() {
+  const previous = "Fixture-current-secret-42!";
+  const successors = ["Fixture-successor-one-43!", "Fixture-successor-two-44!"];
+  const byEmail = (email: string, passwordHash?: string) => owner.user.create({
+    data: { email, emailVerified: new Date(), role: "CUSTOMER", passwordHash },
+  });
+  const user = await byEmail("security-original@example.test", await security.hashPassword(previous));
+  const occupied = await byEmail("Occupied@example.test");
+  const issueSession = async (account: typeof user): Promise<Session> => {
+    const token = await prisma.$transaction(tx => sessions.issueSession(tx, account.id));
+    return { ...account, binding: security.tokenHash(token.sid), expires: new Date(Date.now() + 60_000) };
+  };
+  const form = (input: Record<string, string>) => {
+    const data = new FormData();
+    for (const [name, value] of Object.entries(input)) data.set(name, value);
+    return data;
+  };
+  const deliveries: { token: string; email: string; purpose: string }[] = [];
+  const notices: { to: string; event: string }[] = [];
+  const callbacks: (() => Promise<void>)[] = [];
+  const secured = sourceModule<typeof actions>("src/lib/customer/actions.ts", {
+    ...actionBindings,
+    "next/server": { after: (fn: () => Promise<void>) => callbacks.push(fn) },
+    "@/lib/i18n-server": { getLocale: async () => "en" },
+    "@/lib/notifications/email": { isEmailConfigured: () => true },
+    "./challenges": { ...challenges,
+      deliverChallenge: async (token: string, data: { email: string; purpose: string }) => {
+        deliveries.push({ token, ...data });
+        return true;
+      },
+      sendSecurityNotice: async (to: string, _locale: string, event: string) => { notices.push({ to, event }); },
+    },
+  });
+  const primary = await issueSession(user);
+  const second = await issueSession(user);
+  const outsider = await issueSession(occupied);
+  const reset = await challenges.issueChallenge(prisma, { purpose: "reset", userId: user.id, email: user.email,
+    context: security.tokenHash(JSON.stringify([user.passwordHash, user.emailVerified])) });
+  const change = (actor: Session | null, currentPassword: string, password: string, confirmPassword = password) =>
+    request.run(actor, () => secured.changeCustomerPassword(null, form({ currentPassword, password, confirmPassword, userId: occupied.id })));
+  assert.equal(await change(null, previous, successors[0]), "unavailable");
+  assert.equal(await change(outsider, previous, successors[0]), "unavailable");
+  assert.deepEqual(await change(primary, "incorrect", successors[0]), { fields: { currentPassword: "passwordIncorrect" } });
+  assert.deepEqual(await change(primary, previous, "short"), { fields: { password: "passwordRequirements" } });
+  assert.deepEqual(await change(primary, previous, successors[0], successors[1]), { fields: { confirmPassword: "passwordMismatch" } });
+  const changes = await Promise.all([change(primary, previous, successors[0]), change(second, previous, successors[1])]);
+  assert.equal(changes.filter(outcome => outcome === "ok").length, 1);
+  const activePassword = successors[changes.indexOf("ok")];
+  const current = await owner.user.findUniqueOrThrow({ where: { id: user.id } });
+  assert.ok(await security.passwordMatches(activePassword, current.passwordHash));
+  assert.equal(await security.passwordMatches(previous, current.passwordHash), false);
+  assert.equal(await prisma.session.count({ where: { userId: user.id } }), 0);
+  assert.equal(await prisma.customerChallenge.count({ where: { tokenHash: security.tokenHash(reset) } }), 0);
+  const confirm = (actor: Session | null, mode: "emailOld" | "emailNew" | "reset", token: string) =>
+    request.run(actor, () => secured.confirmAccountEmail(mode, null, form({ token, password: previous, confirmPassword: previous })));
+  assert.equal(await confirm(null, "reset", reset), "invalid");
+  assert.equal(await change(primary, activePassword, previous), "unavailable");
+  const fresh = await issueSession(current);
+  const otherSession = await issueSession(current);
+  const start = (actor: Session | null, email: string, currentPassword = activePassword) =>
+    request.run(actor, () => secured.requestAccountEmail("emailOld", null, form({ email, currentPassword })));
+  const latest = (purpose: string) => deliveries.findLast(delivery => delivery.purpose === purpose)!.token;
+  assert.equal(await start(null, "ignored@example.test"), "invalid");
+  assert.deepEqual(await start(fresh, "bad@"), { fields: { email: "emailInvalid" } });
+  assert.deepEqual(await start(fresh, "OCCUPIED@example.test"), { fields: { email: "emailUnavailable" } });
+  assert.equal(await start(fresh, "first-target@example.test"), "emailPending");
+  const oldA = latest("emailOld");
+  assert.equal(await confirm(null, "emailOld", oldA), "invalid");
+  assert.equal(await confirm(outsider, "emailOld", oldA), "invalid");
+  assert.equal(await confirm(otherSession, "emailOld", oldA), "invalid");
+  assert.equal(await confirm(fresh, "emailOld", oldA), "emailPending");
+  const superseded = latest("emailNew");
+  assert.equal(await start(fresh, "expired-target@example.test"), "emailPending");
+  const expired = latest("emailOld");
+  assert.equal(await confirm(fresh, "emailNew", superseded), "invalid");
+  await owner.customerChallenge.update({ where: { tokenHash: security.tokenHash(expired) }, data: { expires: new Date(0) } });
+  assert.equal(await confirm(fresh, "emailOld", expired), "invalid");
+  assert.equal(await start(fresh, "  FINAL-TARGET@example.test  "), "emailPending");
+  const oldB = latest("emailOld");
+  assert.deepEqual((await Promise.all([confirm(fresh, "emailOld", oldB), confirm(fresh, "emailOld", oldB)])).sort(), ["emailPending", "invalid"]);
+  const final = latest("emailNew");
+  assert.equal((await owner.user.findUniqueOrThrow({ where: { id: user.id } })).email, user.email);
+  assert.deepEqual((await Promise.all([confirm(fresh, "emailNew", final), confirm(fresh, "emailNew", final)])).sort(), ["invalid", "ok"]);
+  assert.equal(await confirm(fresh, "emailNew", final), "invalid");
+  const updated = await owner.user.findUniqueOrThrow({ where: { id: user.id } });
+  assert.equal(updated.email, "final-target@example.test");
+  assert.equal(updated.passwordHash, current.passwordHash);
+  assert.equal(await prisma.session.count({ where: { userId: user.id } }), 0);
+
+  const googleOnly = await byEmail("security-google-only@example.test");
+  await owner.account.create({ data: { userId: googleOnly.id, provider: "google", type: "oidc", providerAccountId: "security-google-only" } });
+  const googleSession = await issueSession(googleOnly);
+  assert.equal(await start(googleSession, "late-collision@example.test", ""), "emailPending");
+  assert.equal(await confirm(googleSession, "emailOld", latest("emailOld")), "emailPending");
+  const willCollide = latest("emailNew");
+  await byEmail("Late-Collision@example.test");
+  assert.equal(await confirm(googleSession, "emailNew", willCollide), "emailUnavailable");
+  assert.equal(await confirm(googleSession, "emailNew", willCollide), "invalid");
+  assert.equal((await owner.user.findUniqueOrThrow({ where: { id: googleOnly.id } })).email, googleOnly.email);
+  await Promise.all(callbacks.map(callback => callback()));
+  assert.deepEqual(notices, [{ to: user.email, event: "changePassword" }, { to: user.email, event: "emailNew" }]);
+  console.log("PASS guarded account security actions reject stale sessions, invalid or obsolete proofs, and late collisions; concurrent password changes and each email phase commit once");
+}
+
 async function verifySecureCredentials(email: string, passwordValue: string, id: string) {
   const origin = "https://store.example.test";
   const env = { readServerEnv: (name: string) => name === "CUSTOMER_AUTH_ORIGIN" ? origin : serverEnv.readServerEnv(name) };
@@ -192,6 +296,7 @@ async function verify() {
   const rateResults = await Promise.all(Array.from({ length: 9 }, () => customerSecurity.rateLimit("qaConcurrent", "one-subject", 4)));
   assert.equal(rateResults.filter(Boolean).length, 4);
   console.log("PASS concurrent restricted-role guest claims and replay, binding isolation, idempotent favorites and shared rate limits");
+  await verifyCredentialChanges();
 }
 
 verify().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => Promise.all([prisma.$disconnect(), owner.$disconnect()]));

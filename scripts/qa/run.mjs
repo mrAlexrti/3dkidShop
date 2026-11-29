@@ -59,8 +59,10 @@ const preload = resolve(root, "scripts/development/no-dotenv.cjs").replaceAll("\
 const stages = [...new Set(selected.map(row => row.group))];
 const browserCases = selected.filter(row => row.group === "focused").map(row => row.id);
 const fixtureCases = selected.filter(row => row.group === "fixture").map(row => row.id);
+const accountOnly = selected.every(row => row.group === "account-security" ||
+  (row.group === "focused" && ["auth", "account"].includes(row.area)));
 // Existing shared journeys are integration groups. Filtering retains every assertion in the group.
-const childArgs = ["scripts/rehearse-batch19-customer-account.mjs", "--commerce-regression", "--ux07", "--seo01", "--brand01a",
+const childArgs = ["scripts/rehearse-batch19-customer-account.mjs", ...(accountOnly ? [] : ["--commerce-regression"]), "--ux07", "--seo01", "--brand01a",
   `--qa-run=${run}`, `--qa-stages=${stages.join(",")}`, `--qa-cases=${browserCases.join(",")}`, `--qa-fixtures=${fixtureCases.join(",")}`];
 if (!stages.includes("browser") && !browserCases.length) childArgs.push("--database-only");
 if (perfLabel) childArgs.push(`--perf-label=${perfLabel}`);
@@ -100,7 +102,7 @@ for (const line of lines) {
 const asked = new Set(selected.map(row => row.id));
 const localEnvironment = "Disposable local PostgreSQL, restricted app role and synthetic fixtures";
 const scenarios = cases.map(({ id, marker, group, ...row }) => {
-  const environment = group === "database" ? localEnvironment : group === "fixture" ? "Isolated synthetic component or server fixture"
+  const environment = group === "database" || group === "account-security" ? localEnvironment : group === "fixture" ? "Isolated synthetic component or server fixture"
     : localEnvironment + ", Edge Chromium and mocked providers";
   const base = { id, ...row, group, environment };
   const verified = marker && lines.find(line => line.trimStart().startsWith(marker));

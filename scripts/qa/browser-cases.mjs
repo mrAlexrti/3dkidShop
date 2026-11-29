@@ -6,7 +6,6 @@ import bcrypt from "bcryptjs";
 import { profileNavigation } from "../perf/browser.mjs";
 
 const pass = (actual, measurements) => ({ status: "PASS", actual, measurements });
-const known = (actual) => ({ status: "KNOWN FAIL", actual });
 const password = "Local-fixture-customer-42!";
 const cookieName = "3dkid.customer.session";
 
@@ -158,6 +157,7 @@ export async function runCase(id, browser) {
       await submit(emailForm);
       await checkField(email, invalidEmail[locale]);
       await fill(email, customer.email);
+      await fill(emailForm + ' input[name=currentPassword]', password);
       await submit(emailForm);
       await checkField(email, locale === "en" ? "Enter an email address different from your current one." : "Вкажіть адресу, відмінну від поточної.");
       assert.equal(await read(email, "value"), customer.email);
@@ -175,13 +175,134 @@ export async function runCase(id, browser) {
   }
 
   if (id === "PROFILE-02") {
-    await localized(1280, "en");
-    await auth("profile");
+    await localized(1280, "ua");
+    const customer = await auth("profile");
     await go("/account/profile");
-    const matches = await evaluate(`[...document.querySelectorAll("main a, main button")].some(el => el.getClientRects().length &&
-        /change password/i.test(el.getAttribute("aria-label") ?? el.textContent))`);
-    return matches ? pass("Visible change-password action found.")
-      : known("UX-13: a verified native customer sees password status, but no visible change-password action in the profile.");
+    const change = "main details form:has(input[name=confirmPassword])";
+    const field = (name) => change + " input[name=" + name + "]";
+    const nextPassword = "Changed-fixture-password-57!";
+    const cookie = await accountCookie();
+    const before = browser.currentMail().length;
+    await textIncludes("Номер телефону використовується для зв’язку з вами щодо замовлень.", "main");
+    await textIncludes("Змінити пароль", "main details summary");
+    await evaluate("document.querySelector('main details summary').focus()");
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    await until(() => evaluate("!!document.querySelector('main details[open]')"), "password action opens by keyboard");
+    await fill(field("currentPassword"), "wrong-current");
+    await fill(field("password"), "short");
+    await fill(field("confirmPassword"), "short");
+    await submit(change);
+    await textIncludes("Використайте щонайменше 12 символів.", change);
+    await fill(field("password"), nextPassword);
+    await submit(change);
+    await textIncludes("Паролі не збігаються.", change);
+    await fill(field("confirmPassword"), nextPassword);
+    await click(change + " .ac-password-toggle");
+    await until(async () => await read(field("currentPassword"), "type") === "text", "current password visibility");
+    await submit(change);
+    await textIncludes("Перевірте поточний пароль.", change);
+    assert.equal(await read(field("currentPassword"), "type"), "password");
+    assert.equal(await read(field("password"), "value"), nextPassword);
+    assert.equal(await evaluate("document.activeElement.name"), "currentPassword");
+    await fill(field("currentPassword"), password);
+    await submit(change);
+    await textIncludes("Пароль змінено", "main .ac-status-heading");
+    assert.equal(await evaluate("document.activeElement.matches('.ac-status-heading')"), true);
+    assert.equal(await evaluate("!document.querySelector('main details input')"), true);
+    assert.equal(await db.session.count({ where: { userId: customer.id } }), 0);
+    const stale = await request("/account/profile", cookie);
+    assert.match(stale.headers.get("location") ?? await stale.text(), /account\/sign-in/);
+    await until(() => browser.currentMail().slice(before).some(mail => mail.to === customer.email &&
+      mail.subject === "Пароль акаунта 3D kid змінено" && !mail.html.includes(nextPassword) && !mail.text.includes(nextPassword)), "localized security notice");
+    await signIn(customer.email, password, "Не вдалося увійти.");
+    await signIn(customer.email, nextPassword);
+    return pass("Ukrainian keyboard-accessible password change validated policy, mismatch and current password. Completion cleared inputs, sent a mock notice, revoked the old session and accepted only the new password.");
+  }
+
+  if (id === "ACCOUNT-EMAIL") {
+    await localized(1280, "en");
+    const google = 'main form[action="/api/customer-auth/start/google"]';
+    const credential = await db.user.create({data: { email: "qa.customer@gmail.com", role: "CUSTOMER", emailVerified: new Date(),
+      passwordHash: await bcrypt.hash(password, 12) }, select: { id: true, email: true } });
+    await browser.googleSignIn("unlinked", "/account/sign-in");
+    assert.equal(await db.account.count({ where: { providerAccountId: "unlinked" } }), 0);
+    await browser.googleSignIn("same", "/account/sign-in", { forgedState: true });
+    await signIn(credential.email, password);
+    await go("/account/profile");
+    await fill(google + ' input[name=password]', password);
+    browser.selectGoogle("same");
+    await submit(google);
+    await path("/account");
+    assert.equal((await db.account.findFirstOrThrow({ where: { providerAccountId: "same" } })).userId, credential.id);
+    await browser.signOut();
+
+    await browser.googleSignIn("new", "/account", { register: true });
+    const original = "google.only@gmail.com";
+    const customer = await db.user.findUniqueOrThrow({ where: { email: original } });
+    assert.equal(customer.passwordHash, null);
+    const linked = await db.account.findFirstOrThrow({ where: { providerAccountId: "new" } });
+    await go("/account/profile");
+    assert.equal(await evaluate("!document.querySelector('main details input[name=currentPassword]')"), true);
+    assert.equal(await evaluate("!document.querySelector('main form:has(input[name=email]) input[name=currentPassword]')"), true);
+    await textIncludes("Your phone number is used to contact you about your orders.", "main");
+    const addIndex = browser.currentMail().length;
+    await submit("main section form:not(:has(input))");
+    assert.equal((await db.user.findUniqueOrThrow({ where: { id: customer.id } })).passwordHash, null);
+    await browser.confirm(await browser.messageLink("addPassword", addIndex), password, "Password sign-in is set up");
+    await signIn(original, password);
+    await addFixtureProduct();
+    await db.customerFavorite.create({ data: { userId: customer.id, productId: "qa_product" } });
+    const order = await db.order.create({ data: { number: "9017", checkoutAcceptance: "ACCEPTED", acceptedAt: new Date(), customerId: customer.id,
+      customerName: "Account fixture", customerEmail: original, customerPhone: "0501112222", shippingAddress: "Local fixture",
+      city: "Kyiv", postalCode: "123", paymentMethod: "COD", subtotal: 100, total: 100 } });
+    const cart = await db.customerCart.findUniqueOrThrow({ where: { userId: customer.id } });
+    const emailForm = "main form:has(input[name=email])";
+    const requestChange = async (address, current, expected) => {
+      await go("/account/profile");
+      const start = browser.currentMail().length;
+      await fill(emailForm + ' input[name=email]', address);
+      await fill(emailForm + ' input[name=currentPassword]', current);
+      await submit(emailForm);
+      await textIncludes(expected, emailForm);
+      return start;
+    };
+    await requestChange("declined@example.test", "wrong-password", "Check your current password.");
+    const failure = await requestChange("qa-delivery-failure@example.test", password, "We sent a link to your current address");
+    await browser.confirm(await browser.messageLink("emailOld", failure), undefined, "We couldn’t confirm email delivery");
+    assert.equal(await db.customerChallenge.count({ where: { userId: customer.id, purpose: "emailNew" } }), 0);
+    const final = "account-updated@example.test";
+    const start = await requestChange(final, password, "We sent a link to your current address");
+    assert.equal(await read(emailForm + ' input[name=currentPassword]', "value"), "");
+    await browser.confirm(await browser.messageLink("emailOld", start), undefined, "We sent a link to the new address");
+    assert.equal((await db.user.findUniqueOrThrow({ where: { id: customer.id } })).email, original);
+    const newLink = await browser.messageLink("emailNew", start);
+    await browser.confirm(newLink, undefined, "Email address changed");
+    await browser.confirm(newLink, undefined, "Check your details.");
+    await signIn(original, password, "Sign-in failed.");
+    await signIn(final, password);
+    await browser.signOut();
+    await browser.googleSignIn("new", "/account");
+    assert.equal((await db.user.findUniqueOrThrow({ where: { id: customer.id } })).email, final);
+    assert.deepEqual(await db.account.findUniqueOrThrow({ where: { id: linked.id } }), linked);
+    assert.equal(await db.user.count({ where: { email: original } }), 0);
+    assert.equal(await db.customerFavorite.count({ where: { userId: customer.id } }), 1);
+    assert.deepEqual((await db.customerCart.findUniqueOrThrow({ where: { userId: customer.id } })).lines, cart.lines);
+    assert.equal((await db.order.findUniqueOrThrow({ where: { id: order.id } })).customerEmail, original);
+    assert.equal((await db.order.findUniqueOrThrow({ where: { id: order.id } })).customerId, customer.id);
+    await until(() => browser.currentMail().slice(start).some(mail => mail.to === original && mail.subject === "Your 3D kid email address changed"), "old mailbox security notice");
+    await go("/account/profile");
+    await click("main details summary");
+    const change = "main details form:has(input[name=confirmPassword])";
+    const next = "Linked-fixture-next-password-89!";
+    await fill(change + ' input[name=currentPassword]', password);
+    await fill(change + ' input[name=password]', next);
+    await fill(change + ' input[name=confirmPassword]', next);
+    await submit(change);
+    await textIncludes("Password changed", "main .ac-status-heading");
+    await browser.googleSignIn("new", "/account");
+    assert.deepEqual(await db.account.findUniqueOrThrow({ where: { id: linked.id } }), linked);
+    return pass("Mock Google collision and forged state failed, explicit linking worked and Google-only setup required mailbox proof. Email change kept the old address through two stages, handled mock delivery failure and preserved customer ID, cart, favorite and order snapshot. The same Google subject signed in after both email and password changes.");
   }
 
   if (id === "FAV-01") {

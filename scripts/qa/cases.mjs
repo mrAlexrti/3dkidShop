@@ -20,6 +20,9 @@ add("database", "security", [
   ["SEC-01", "QA-05/10", "Reject cross-account and replayed claims, make favorites idempotent and enforce shared rate limits.", "PASS concurrent restricted-role guest claims"],
   ["SEC-02", "QA-10", "Verify restricted database role, immutable order ownership and guarded rollback.", "PASS restricted runtime role, immutable order ownership"],
 ]);
+add("account-security", "security", [
+  ["SEC-CREDENTIALS", "QA-03/04", "Serialize credential changes and validate session, mailbox, collision and replay protections in loopback PostgreSQL.", "PASS guarded account security actions"],
+]);
 add("database", "performance", [
   ["PERF-00", null, "Measure stable catalog statement count on 100 synthetic products with variants and materials.", "PASS workload: 100 products"],
 ]);
@@ -97,7 +100,8 @@ add("focused", "auth", [
 ]);
 add("focused", "account", [
   ["PROFILE-01", "QA-04", "Preserve and correct an invalid phone, and localize account validation in UA and EN with a Russian-language browser."],
-  ["PROFILE-02", "QA-04", "Offer a visible change-password action to customers with an existing password."],
+  ["PROFILE-02", "QA-03/04", "Change an existing password with localized controls, session revocation and reset proof invalidation."],
+  ["ACCOUNT-EMAIL", "QA-04", "Verify Google-only password setup, both email proofs, a provider failure and stable mock Google identity."],
 ]);
 add("focused", "favorites", [
   ["FAV-01", "QA-05", "Share favorite additions and removals across independent sessions and enforce account isolation and private caching."],

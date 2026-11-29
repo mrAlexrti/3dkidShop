@@ -41,7 +41,7 @@ export function useAccountValidation(pending: boolean) {
       } else {
         const error = constraintError(control);
         if (error === "required" || error === "tooShort" || error === "tooLong" || error === "invalid") {
-          fields[name] = error === "required" && name === "password" ? "passwordRequired" : error;
+          fields[name] = error === "required" && (name === "password" || name === "currentPassword") ? "passwordRequired" : error;
         }
       }
     }

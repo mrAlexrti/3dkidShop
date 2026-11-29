@@ -11,9 +11,9 @@ export const profileInput = z.object({
 });
 
 export type AccountFieldCode =
-  | "required" | "emailRequired" | "emailInvalid" | "emailUnchanged"
+  | "required" | "emailRequired" | "emailInvalid" | "emailUnchanged" | "emailUnavailable"
   | "phoneInvalid" | "tooShort" | "tooLong" | "invalid" | "orderNumberInvalid"
-  | "passwordRequired" | "passwordIncorrect" | "confirmationRequired" | NonNullable<ReturnType<typeof passwordCreationError>>;
+  | "passwordRequired" | "passwordIncorrect" | "passwordUnchanged" | "confirmationRequired" | NonNullable<ReturnType<typeof passwordCreationError>>;
 export type AccountFieldErrors = Record<string, AccountFieldCode>;
 
 export function emailFieldError(value: unknown): AccountFieldCode | null {

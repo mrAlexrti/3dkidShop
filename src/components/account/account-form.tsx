@@ -13,13 +13,17 @@ import { AccountValidation, useAccountFieldError, useAccountValidation } from ".
 
 type Action = (state: AccountResult | null, data: FormData) => Promise<AccountResult>;
 export function AccountForm({ action, button, children, intro, token = false, done, refresh = false, confirmMode, retainOnError = false }: {
-  action: Action; button: string; children?: ReactNode; intro?: ReactNode; token?: boolean; done?: string; refresh?: boolean; confirmMode?: EmailPurpose; retainOnError?: boolean;
+  action: Action; button: string; children?: ReactNode; intro?: ReactNode; token?: boolean; done?: string; refresh?: boolean; confirmMode?: EmailPurpose | "changePassword"; retainOnError?: boolean;
 }) {
   const [showResult, setShowResult] = useState(false);
   const [result, submit, pending] = useActionState(async (previous: AccountResult | null, data: FormData) => {
     try {
       const response = await action(previous, data);
       if (typeof response === "object") validation.show(response.fields);
+      if (response === "emailPending") {
+        const currentPassword = validation.form.current?.elements.namedItem("currentPassword");
+        if (currentPassword instanceof HTMLInputElement) currentPassword.value = "";
+      }
       setShowResult(true);
       return response;
     } catch (error) {
@@ -48,7 +52,7 @@ export function AccountForm({ action, button, children, intro, token = false, do
     if (refresh && result === "ok") router.refresh();
   }, [refresh, result, router]);
   useEffect(() => { if (!pending) submitting.current = false; }, [pending, result]);
-  const passwordMode = confirmMode === "register" || confirmMode === "reset" || confirmMode === "addPassword" ? confirmMode : null;
+  const passwordMode = confirmMode === "register" || confirmMode === "reset" || confirmMode === "addPassword" || confirmMode === "changePassword" ? confirmMode : null;
   const retain = retainOnError || !!passwordMode;
   useEffect(() => {
     if (!retain) return;
@@ -56,7 +60,8 @@ export function AccountForm({ action, button, children, intro, token = false, do
     window.addEventListener("pagehide", abandon);
     return () => window.removeEventListener("pagehide", abandon);
   }, [retain, form]);
-  const completion = result === "ok" && passwordMode ? t.account.completion[passwordMode] : null;
+  const completion = result === "ok" && (passwordMode || confirmMode === "emailNew")
+    ? t.account.completion[passwordMode || "emailNew"] : null;
   const completed = Boolean(completion);
   useEffect(() => {
     if (completed) completionHeading.current?.focus();
@@ -64,7 +69,9 @@ export function AccountForm({ action, button, children, intro, token = false, do
   if (completion) return <section className="ac-auth-state ac-auth-state--complete">
     <CircleCheck size={40} aria-hidden="true" />
     <div className="ac-intro" role="status">
-      <h1 ref={completionHeading} tabIndex={-1} className="ac-status-heading">{completion.title}</h1>
+      {confirmMode === "changePassword"
+        ? <h3 ref={completionHeading} tabIndex={-1} className="ac-status-heading">{completion.title}</h3>
+        : <h1 ref={completionHeading} tabIndex={-1} className="ac-status-heading">{completion.title}</h1>}
       <p>{completion.detail}</p>
     </div>
     <Link className="ac-button" href="/account/sign-in" prefetch={false}>{t.account.signIn}<ArrowRight size={16} aria-hidden="true" /></Link>
@@ -81,8 +88,8 @@ export function AccountForm({ action, button, children, intro, token = false, do
     // action returns validation errors. Dispatch without invoking that reset.
     startTransition(() => submit(data));
   }
-  const finished = !!done && (result === "ok" || (token && result === "sent"));
-  const successful = result === "ok" || result === "sent";
+  const finished = !!done && (result === "ok" || (token && (result === "sent" || result === "emailPending")));
+  const successful = result === "ok" || result === "sent" || result === "emailPending";
   const shown = showResult && !pending && typeof result === "string"
     ? result === "invalid" && !token ? "failed" : result : null;
   const invalidLink = token && (proof === "" || shown === "invalid");
@@ -97,9 +104,10 @@ export function AccountForm({ action, button, children, intro, token = false, do
       </button>
     </fieldset>
     {(shown || invalidLink) && <p role={successful ? "status" : "alert"} className={`ac-feedback${successful ? " ac-feedback--success" : ""}`}>
-      {successful && <CircleCheck size={19} aria-hidden="true" />}{t.account.result[shown || "invalid"]}
+      {successful && <CircleCheck size={19} aria-hidden="true" />}{shown === "emailPending" && confirmMode === "emailOld"
+        ? t.account.emailNewPending : t.account.result[shown || "invalid"]}
     </p>}
-    {invalidLink && <Link className="ac-text-link" href={recovery} prefetch={false}>{t.account.requestNewLink}<ArrowRight size={16} aria-hidden="true" /></Link>}
+    {(invalidLink || (token && (shown === "deliveryFailed" || shown === "emailUnavailable"))) && <Link className="ac-text-link" href={recovery} prefetch={false}>{t.account.requestNewLink}<ArrowRight size={16} aria-hidden="true" /></Link>}
     {finished && <Link className="ac-text-link" href={done} prefetch={false}>{done === "/account/sign-in" ? t.account.signIn : t.account.title}<ArrowRight size={16} aria-hidden="true" /></Link>}
   </form></AccountValidation.Provider></>;
 }

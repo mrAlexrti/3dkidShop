@@ -3,7 +3,7 @@ import { AccountIntro, AccountPanel } from "@/components/account/account-surface
 import { BadgeCheck, KeyRound, Link2, Mail, ShieldCheck, UserRound } from "lucide-react";
 import { getT } from "@/lib/i18n-server";
 import { requireCustomer } from "@/lib/customer/pages";
-import { requestAccountEmail, updateProfile } from "@/lib/customer/actions";
+import { changeCustomerPassword, requestAccountEmail, updateProfile } from "@/lib/customer/actions";
 import { googleEnabled } from "@/lib/customer/security";
 import { prisma } from "@/lib/prisma";
 
@@ -39,13 +39,22 @@ export default async function CustomerProfile() {
           <span className="ac-badge" data-stage={connected ? "COMPLETED" : "PENDING"}>{connected ? t.googleConnected : t.googleNotConnected}</span>
         </div>
       </div>
+      {authentication.passwordHash && <details className="ac-security-action">
+        <summary>{t.changePassword}</summary>
+        <AccountForm action={changeCustomerPassword} button={t.savePassword} confirmMode="changePassword">
+          <AccountField name="currentPassword" label={t.currentPassword} type="password" autoComplete="current-password" maxLength={128} />
+          <AccountField name="password" label={t.newPassword} type="password" autoComplete="new-password" maxLength={128} help={t.passwordHint} />
+          <AccountField name="confirmPassword" label={t.confirmPassword} type="password" autoComplete="new-password" maxLength={128} />
+        </AccountForm>
+      </details>}
       {!customer.emailVerified ? <div className="ac-security-action">
         <h3>{t.verifyEmail}</h3><AccountForm action={requestAccountEmail.bind(null, "verify")} button={t.sendLink} />
       </div> : <>
         <div className="ac-security-action">
           <h3>{t.changeEmail}</h3><p>{t.emailHint}</p>
-          <AccountForm action={requestAccountEmail.bind(null, "emailOld")} button={t.sendLink}>
+          <AccountForm action={requestAccountEmail.bind(null, "emailOld")} button={t.sendLink} retainOnError={!!authentication.passwordHash}>
             <AccountField name="email" label={t.newEmail} type="email" autoComplete="email" maxLength={254} />
+            {authentication.passwordHash && <AccountField name="currentPassword" label={t.currentPassword} type="password" autoComplete="current-password" maxLength={128} />}
           </AccountForm>
         </div>
         {!authentication.passwordHash && <div className="ac-security-action">

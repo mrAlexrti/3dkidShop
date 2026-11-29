@@ -1,4 +1,4 @@
-# UX-11 / BUG-06 / UX-12 release review
+# UX-11 / BUG-06 / UX-12 Production release
 
 Local branch `fix/prelaunch-ux11-ux12` starts at approved Production commit `f074c73c405c757b47dc9e7fe771f871f1553b0c`. [Roadmap](roadmap.md) · [REV-01 operator acceptance](prelaunch-revenue-telegram.md#rev-01-production-operator-acceptance)
 
@@ -31,14 +31,23 @@ The warning describes the saved configuration or the draft as applicable. When a
 - The same run returned HTTP 500 from the mock city lookup during the checkout validation case. The final run `ec8e0dd4-35d2-40c5-9b65-597b52814a6c` passed `CHECKOUT-VALIDATION` using manual city input to isolate validation from provider availability. The `DEL-02` mock lookup and COD fallback had already passed in the first run.
 - Early browser runs exposed an incorrect Enter event, an administrator selector scoped to a storefront landmark, and read-only fixture IDs that fail the existing admin CUID validation. The browser cases use the established Enter event, the administrator layout and an editable fixture with generated IDs. The account harness also had only a name-column grant for product writes. The product-edit case uses the catalog grants already present in the committed development baseline after checking the loopback database, owner and identity marker. Production roles and grants were untouched.
 
-## Operator smoke after release approval
+## Production release evidence
 
-1. Use a browser with a different language. In UA and EN, submit an empty change-email field and then an invalid email. In profile, check an invalid phone draft and correct it on an authorized test account.
-2. In the product editor, inspect a configurable product with no purchasable combination and a simple product. In a controlled fixture, restore one combination and check the draft note, Save behavior and storefront selection. Keep live orders, payments, shipments and notifications within separately authorized Final QA.
+- Git preflight passed. The clean candidate at `26e49b0ee435852021a4cf41a77a48b7f096019d` is a direct descendant of `f074c73c405c757b47dc9e7fe771f871f1553b0c`. The fetched GitHub Production ref, Vercel's latest successful Production deployment record and the public baseline asset agreed. The diff contained the accepted changes, tests and documentation. A single fast-forward push updated only `redesign-3dkid-v2`. Independent GitHub reads after the push confirmed `26e49b0ee435852021a4cf41a77a48b7f096019d`.
+- The Vercel Git pipeline reported successful **Production** deployment of the exact candidate at **20:04:18 UTC on November 29, 2026**. Vercel deployment ID `dpl_8NaTG42ZoGWrG1utEBPJhYscj2Ee` and Vercel-authored GitHub Production deployment `8150631505` both identify the release. [Vercel record](https://vercel.com/3dkid-shop/3dkid-shop-y8ut/8NaTG42ZoGWrG1utEBPJhYscj2Ee) · [Deployment URL](https://3dkid-shop-y8ut-7v5nblxpj-3dkid-shop.vercel.app)
+- Public read-only HTTP smoke passed on `/`, `/catalog`, `/product/monstryk-kiki`, `/account/sign-in` and `/checkout` in Ukrainian and English. All ten requests returned HTTP 200, the correct HTML language and localized content, and no server error or authentication challenge markers. Both catalog pages linked to the checked product, whose heading was **Монстрик Кікі 💚** in Ukrainian and **Little Monster Kiki 💚** in English. The checkout evidence covers its localized page title and anonymous server-rendered loading shell. A cart and checkout order were unnecessary for this evidence. [Public storefront](https://www.3dkid.shop)
+- The public homepage no longer referenced the previous fingerprinted asset. The new public asset `/_next/static/chunks/4658-ee6192940577114d.js` contained both **Please enter your email address.** and **No available product combinations**, corroborating the exact Vercel deployment record. Public responses reported Frankfurt execution via `fra1`.
+- Browser access was unavailable. Production browser runtime checks, authenticated profile draft handling and controlled administrator product acceptance remain with the operator. The accepted 12 local scenarios still provide the browser and database evidence described above.
+- The prior Production deployment at `f074c73c405c757b47dc9e7fe771f871f1553b0c` is preserved as the rollback target. [Previous Vercel deployment](https://vercel.com/3dkid-shop/3dkid-shop-y8ut/JAQFPD78LxdqrAik7BNCRfPzqqQV)
+- The release applied no migration, new secret, configuration or subscription change. It preserved Vercel Frankfurt, Neon Frankfurt, `DATABASE_URL`, the restricted application database role, the Cloudflare recovery Worker, the `*/20 * * * *` payment cron and inactive Nova Poshta synchronization. Verification consisted of deployment metadata and public GET requests.
 
-No database migration or configuration change is required. Production and existing schedules are unchanged. Final QA still includes actual Telegram COD and paid-online comments, BUG-04 Production pagination, real TTN, COD shipment acceptance, live tracking, actual Monobank payment, refund and settlement, notification durability, the ten-minute versus twenty-minute payment timing, and commercial hosting eligibility.
+## Production operator acceptance
 
-Browser evidence is from local Edge Chromium. Firefox, WebKit, physical devices and live mailbox or Google flows remain outside this verification.
+**Passed 8/8, as reported by the operator.** Empty Ukrainian email, invalid Ukrainian email, empty and invalid English email, invalid phone feedback, preservation of the invalid phone draft, corrected phone submission, the unavailable-combinations warning, and the warning update after restoring a combination all passed.
+
+REV-01 operator acceptance remains passed. Final QA still includes actual Telegram COD and paid-online comments, BUG-04 Production pagination, real TTN, COD shipment acceptance, live tracking, actual Monobank payment, refund and settlement, notification durability, the ten-minute versus twenty-minute payment timing, and commercial hosting eligibility.
+
+The deployment evidence was initially recorded in `coverage/prelaunch-ux11-ux12/release-evidence`. This copy adds the operator's acceptance evidence. Automated browser evidence used Edge Chromium. Live mailbox and Google flows remain separate gates.
 
 ## Changed files
 

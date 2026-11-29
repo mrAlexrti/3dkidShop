@@ -71,7 +71,8 @@ globalThis.fetch = async (input, init) => {
   }
   if (url === "https://api.resend.com/emails") {
     const message = JSON.parse(init?.body ?? await input.text());
-    appendFileSync(process.env.BATCH19_MAIL_LOG, JSON.stringify({ to: message.to, html: message.html, text: message.text }) + "\n");
+    if (message.to === "qa-delivery-failure@example.test") return Response.json({ message: "Synthetic rejected recipient" }, { status: 422 });
+    appendFileSync(process.env.BATCH19_MAIL_LOG, JSON.stringify({ to: message.to, subject: message.subject, html: message.html, text: message.text }) + "\n");
     return Response.json({ id: "mock-resend" });
   }
   if (url === "https://api.novaposhta.ua/v2.0/json/" && process.env.NP_API_KEY === "ops02-mock-only") {

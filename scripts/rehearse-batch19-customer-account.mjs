@@ -242,7 +242,11 @@ try {
   const sourceTests = { ...env, BATCH19_MAIL_LOG: "", BATCH19_APP_ORIGIN: "", BLOB_READ_WRITE_TOKEN: "",
     MONO_ACQUIRING_TOKEN: "", RESEND_API_KEY: "", CUSTOMER_GOOGLE_CLIENT_ID: "", CUSTOMER_GOOGLE_CLIENT_SECRET: "", NP_API_KEY: "" };
   // Source-module tests stub the provider functions themselves. They still receive a verified local datasource.
-  if (checks("database")) for (const file of ["scripts/verify-batch19-concurrency.ts", "scripts/verify-ux0910-cart.ts"]) {
+  const sourceChecks = [
+    ...(checks("database") || checks("account-security") ? ["scripts/verify-batch19-concurrency.ts"] : []),
+    ...(checks("database") ? ["scripts/verify-ux0910-cart.ts"] : []),
+  ];
+  for (const file of sourceChecks) {
     await run(process.execPath, [resolve("node_modules/tsx/dist/cli.mjs"), resolve(file)], { env: sourceTests }).then(console.log);
   }
   for (const id of fixtureIds) {

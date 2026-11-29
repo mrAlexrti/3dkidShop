@@ -326,6 +326,15 @@ try {
     await path("/account/sign-in");
     browserContext = { ...browserContext, authentication: "anonymous" };
   }
+
+  async function googleSignIn(identity, expected, { forgedState = false, register = false } = {}) {
+    selectedGoogle = identity;
+    badState = forgedState;
+    await go(register ? "/account/sign-in?mode=register" : "/account/sign-in");
+    await submit(googleForm);
+    await path(expected);
+    await pause(250);
+  }
   async function verifyMobileRegistration() {
     const email = `qa.${"mobile".repeat(8)}@${"fixture".repeat(7)}.example.test`;
     const password = "  Mobile пароль 🔑 +&%  ";
@@ -1196,8 +1205,9 @@ try {
   }
 
   async function verifyPasswordToggle(locale, autocomplete, name = "password") {
-    const input = `main input[name=${name}]`;
-    const toggle = `main .ac-password:has(input[name=${name}]) .ac-password-toggle`;
+    const scope = (await evaluate("location.pathname")) === "/account/profile" ? googleForm : "main";
+    const input = `${scope} input[name=${name}]`;
+    const toggle = `${scope} .ac-password:has(input[name=${name}]) .ac-password-toggle`;
     const show = locale === "ua" ? "Показати пароль" : "Show password";
     const hide = locale === "ua" ? "Приховати пароль" : "Hide password";
     const initial = await evaluate(`(() => {
@@ -1324,8 +1334,10 @@ try {
 
   if (qaCase) {
     const outcome = await runCase(qaCase, { db, origin, go, viewport, send, evaluate, until, fill, submit,
-      textIncludes, path, signIn, accountCookie, request, perfSize, blockCartReads: value => { denyCartRead = value; } });
+      textIncludes, path, signIn, signOut, googleSignIn, accountCookie, request, perfSize, currentMail, messageLink, confirm,
+      selectGoogle: identity => { selectedGoogle = identity; badState = false; }, blockCartReads: value => { denyCartRead = value; } });
     assert.equal(interceptionFailure, undefined);
+    assert.equal(providerFailure, undefined);
     assert.deepEqual(hydrationErrors, []);
     assert.equal(browserException, undefined, "Uncaught browser exception");
     const evidence = outcome.status !== "PASS" || qaCase.startsWith("PERF-") ? await saveDiagnostic() : null;
@@ -1644,20 +1656,12 @@ try {
   await go("/account/profile");
   selectedGoogle = "same";
   await verifyPasswordToggle("en", "current-password");
-  await fill("main [name=password]", newPassword);
-  await submit("main form:has(input[name=password])");
+  await fill(googleForm + " [name=password]", newPassword);
+  await submit(googleForm);
   await path("/account");
   assert.equal(providerFailure, undefined);
   assert.equal((await db.account.findFirstOrThrow({ where: { providerAccountId: "same" } })).userId, user.id);
   await signOut();
-  async function googleSignIn(identity, expected, { forgedState = false, register = false } = {}) {
-    selectedGoogle = identity;
-    badState = forgedState;
-    await go(register ? "/account/sign-in?mode=register" : "/account/sign-in");
-    await submit(googleForm);
-    await path(expected);
-    await pause(250);
-  }
   await googleSignIn("same", "/account/sign-in", { forgedState: true });
   await textIncludes("Google sign-in could not continue", main);
   await googleSignIn("unverified", "/account/sign-in");
@@ -1696,11 +1700,12 @@ try {
   const emailChangeIndex = currentMail().length;
   await go("/account/profile");
   await fill("main input[name=email]", "changed@example.test");
+  await fill("main form:has(input[name=email]) [name=currentPassword]", newPassword);
   await submit("main form:has(input[name=email])");
   const old = await messageLink("emailOld", emailChangeIndex);
-  await confirm(old, undefined, "you’ll receive an email");
+  await confirm(old, undefined, "We sent a link to the new address");
   assert.equal(await db.user.count({ where: { email: "changed@example.test" } }), 0);
-  await confirm(await messageLink("emailNew", emailChangeIndex));
+  await confirm(await messageLink("emailNew", emailChangeIndex), undefined, "Email address changed");
   await signIn("changed@example.test", newPassword);
   assert.equal(await db.account.count({ where: { user: { email: "changed@example.test" }, providerAccountId: "new" } }), 1);
   await signOut();

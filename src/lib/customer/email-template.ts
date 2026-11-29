@@ -16,3 +16,10 @@ export function renderChallengeEmail(purpose: EmailPurpose, locale: Locale, url:
       action: { label: copy.emailAction[purpose], url, fallback: true }, note: copy.emailExpiry(challengeMinutes(purpose)) }),
   };
 }
+
+export function renderSecurityNotice(locale: Locale, event: "changePassword" | "emailNew", origin: string) {
+  const copy = customerCopy[locale];
+  const { subject, detail, help } = copy.securityNotice[event];
+  return { subject, ...renderBrandedEmail({ locale, title: subject, intro: detail, note: help,
+    action: { label: copy.signIn, url: origin + "/account/sign-in" } }) };
+}
