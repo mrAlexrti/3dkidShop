@@ -2,6 +2,8 @@
 
 **Architecture review candidate · 2026-11-29 · 3D kid**
 
+The [PERF-02 closure](perf-02-closure.md) records the later operator-accepted twenty-minute cron and public performance spot check. The ten-minute baseline and rollout recommendations below describe the original architecture audit.
+
 ## Executive summary
 
 Keep PostgreSQL as the authoritative scheduler of payment checks and notification retries. Add one SQLite-backed Cloudflare Durable Object to the existing Worker. It accepts authenticated post-commit wake hints, sets an alarm for the earliest known deadline, and calls the existing Vercel recovery route. Vercel returns the next deadline from PostgreSQL. Retain a periodic unconditional repair scan that can discover work even when no hint was published. Preserve Monobank callbacks, inline COD delivery and the existing payment and outbox guards.
