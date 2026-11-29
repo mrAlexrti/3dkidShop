@@ -97,33 +97,91 @@ export async function runCase(id, browser) {
     return pass(`${en ? "Desktop EN" : "Mobile UA"} rejected, remasked, preserved values, revealed again and signed in on correction.`);
   }
 
-  if (id === "PROFILE-01" || id === "PROFILE-02") {
-    await localized(1280, "en");
-    const customer = await auth("profile");
-    await go("/account/profile");
-    if (id === "PROFILE-02") {
-      const matches = await evaluate(`[...document.querySelectorAll("main a, main button")].some(el => el.getClientRects().length &&
-        /change password/i.test(el.getAttribute("aria-label") ?? el.textContent))`);
-      return matches ? pass("Visible change-password action found.")
-        : known("UX-13: a verified native customer sees password status, but no visible change-password action in the profile.");
+  if (id === "PROFILE-01") {
+    await send("Emulation.setLocaleOverride", { locale: "ru_RU" });
+    await send("Network.setUserAgentOverride", { userAgent: await evaluate("navigator.userAgent"), acceptLanguage: "ru-RU,ru" });
+    const checkField = async (selector, message) => {
+      await until(() => evaluate("(() => { const field = document.querySelector(" + JSON.stringify(selector) + "); return field?.getAttribute('aria-invalid') === 'true' && document.activeElement === field && field.getAttribute('aria-describedby').split(' ').some(id => document.getElementById(id)?.textContent === " + JSON.stringify(message) + ") })()"), message);
+    };
+    const required = { ua: "Вкажіть електронну адресу.", en: "Please enter your email address." };
+    const invalidEmail = { ua: "Вкажіть коректну електронну адресу.", en: "Please enter a valid email address." };
+    const invalidPhone = { ua: "Вкажіть коректний номер телефону.", en: "Please enter a valid phone number." };
+    const email = input("email"), phone = input("phone");
+    const profile = "main form:has(input[name=phone])", emailForm = "main form:has(input[name=email])";
+    const google = "main form:has(.ac-google-button):has(input[name=password])";
+
+    for (const locale of ["ua", "en"]) {
+      await send("Network.deleteCookies", { name: cookieName, url: origin });
+      await localized(1280, locale);
+      assert.match(await evaluate("navigator.language"), /^ru\b/i);
+      for (const query of ["", "?mode=register", "?mode=reset"]) {
+        await go("/account/sign-in" + query);
+        await submit(emailForm);
+        await checkField(email, required[locale]);
+        await fill(email, "fixture@");
+        await until(async () => await read(email, "ariaInvalid") === "false", "editing clears the email error");
+        await submit(emailForm);
+        await checkField(email, invalidEmail[locale]);
+        assert.equal(await read(email, "value"), "fixture@");
+      }
+      await go("/account/confirm?mode=reset#" + "x".repeat(43));
+      await fill(input("password"), password);
+      await fill(input("confirmPassword"), password + "?");
+      await submit();
+      await checkField(input("confirmPassword"), locale === "en" ? "The passwords don’t match. Enter the same password in both fields."
+        : "Паролі не збігаються. Введіть однаковий пароль в обох полях.");
+      assert.equal(await read(input("password"), "value"), password);
+      await fill(input("password"), "short");
+      await submit();
+      await checkField(input("password"), locale === "en" ? "Use at least 12 characters." : "Використайте щонайменше 12 символів.");
+
+      const customer = await auth(locale);
+      await go("/account/profile");
+      const persisted = () => db.user.findUniqueOrThrow({ where: { id: customer.id }, select: { firstName: true, phone: true } });
+      await fill(input("firstName"), "Edited Fixture");
+      await fill(phone, "invalid-number");
+      await submit(profile);
+      await checkField(phone, invalidPhone[locale]);
+      assert.equal(await read(phone, "value"), "invalid-number");
+      assert.equal(await read(input("firstName"), "value"), "Edited Fixture");
+      assert.deepEqual(await persisted(), { firstName: "Synthetic", phone: "0501112222" });
+      await fill(phone, "+44 (20) 7123-4567");
+      await submit(profile);
+      await until(async () => (await persisted()).phone === "+44 (20) 7123-4567", "corrected international phone saved");
+      assert.equal((await persisted()).firstName, "Edited Fixture");
+
+      await evaluate("document.querySelector('main input[name=email]').focus()");
+      await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+      await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+      await checkField(email, required[locale]);
+      await fill(email, "fixture@");
+      await submit(emailForm);
+      await checkField(email, invalidEmail[locale]);
+      await fill(email, customer.email);
+      await submit(emailForm);
+      await checkField(email, locale === "en" ? "Enter an email address different from your current one." : "Вкажіть адресу, відмінну від поточної.");
+      assert.equal(await read(email, "value"), customer.email);
+
+      await submit(google);
+      const secret = google + " input[name=password]";
+      await checkField(secret, locale === "en" ? "Enter your password." : "Введіть пароль.");
+      await fill(secret, "wrong-password");
+      await submit(google);
+      await checkField(secret, locale === "en" ? "Check your current password." : "Перевірте поточний пароль.");
+      const direct = await evaluate("(async () => (await fetch('/api/customer-auth/start/google', {method:'POST', body:new URLSearchParams({mode:'link',password:''})})).json())()");
+      assert.deepEqual(direct, { error: "signinError" }, "Direct invalid Google link request remains rejected");
     }
-    const persisted = () => db.user.findUniqueOrThrow({where: { id: customer.id }, select: {firstName: true, phone: true}});
-    await fill(input("firstName"), "Edited Fixture");
-    const form = "main form:has(input[name=phone])";
-    await submit(form);
-    await until(async () => (await persisted()).firstName === "Edited Fixture", "restricted-role profile update");
+    return pass("UA and EN in a Russian-language browser: login, registration, recovery, reset, change email and Google linking showed associated, focused field errors. Invalid phone and other drafts survived; the database changed only after correction.");
+  }
+
+  if (id === "PROFILE-02") {
+    await localized(1280, "en");
+    await auth("profile");
     await go("/account/profile");
-    await until(async () => await read(input("firstName"), "value") === "Edited Fixture", "saved profile form");
-    const feedbackSelector = `${form} .ac-feedback`;
-    await fill(input("phone"), "invalid-number");
-    await submit(form);
-    await waitFor(feedbackSelector);
-    const feedback = (await read(feedbackSelector, "innerText")).trim();
-    const kept = await read(input("phone"), "value") === "invalid-number";
-    assert.equal((await persisted()).phone, "0501112222", "Invalid number must never modify the saved profile");
-    if (kept && /phone/i.test(feedback)) return pass("Valid name persisted and invalid phone was kept with phone-specific feedback.");
-    assert.equal(feedback, "Check your details. If the link expired or was already used, request a new one.", "Known phone validation response");
-    return known(`UX-11 / BUG-06: saved number stayed intact; editable draft ${kept ? "retained" : "lost"}; feedback was “${feedback}”.`);
+    const matches = await evaluate(`[...document.querySelectorAll("main a, main button")].some(el => el.getClientRects().length &&
+        /change password/i.test(el.getAttribute("aria-label") ?? el.textContent))`);
+    return matches ? pass("Visible change-password action found.")
+      : known("UX-13: a verified native customer sees password status, but no visible change-password action in the profile.");
   }
 
   if (id === "FAV-01") {
@@ -333,26 +391,170 @@ export async function runCase(id, browser) {
     return pass("Selected a mocked city, branch and locker on mobile. An upstream failure enabled manual locker entry and the COD order persisted it.");
   }
 
+  if (id === "CHECKOUT-VALIDATION") {
+    await localized(1280, "en");
+    await addFixtureProduct();
+    await go("/checkout");
+    await submit();
+    await textIncludes("Enter your first name", "#customerName-error");
+    assert.equal(await evaluate("document.activeElement.id"), "customerName");
+    await fill("#customerName", "Synthetic");
+    await fill("#customerSurname", "Customer");
+    await fill("#customerPhone", "bad");
+    await fill("#customerEmail", "bad@");
+    await submit();
+    await textIncludes("Enter a valid phone number", "#customerPhone-error");
+    await textIncludes("Enter a valid email address", "#customerEmail-error");
+    assert.equal(await evaluate("document.activeElement.id"), "customerPhone");
+    await fill("#customerPhone", "0501112222");
+    await fill("#customerEmail", "");
+    await submit();
+    await textIncludes("Enter your city", "#np-city-error");
+    assert.equal(await evaluate("document.activeElement.id"), "np-city");
+    assert.equal(await evaluate("document.querySelector('#np-city').getAttribute('aria-describedby')"), "np-city-error");
+    await fill("#np-city", "Synthetic");
+    await clickLabel("Parcel Locker", ".sf-delivery-options button");
+    await submit();
+    await textIncludes("Select a parcel locker", "#np-warehouse-error");
+    assert.equal(await evaluate("document.activeElement.id"), "np-warehouse");
+    assert.equal(await read("#customerName", "value"), "Synthetic");
+    assert.equal(await read("#customerPhone", "value"), "0501112222");
+    assert.equal(await db.order.count({ where: { customerName: "Synthetic Customer" } }), 0);
+    return pass("Localized contact, city and locker errors announced and focused the visible fields, kept corrected values and did not create any order.");
+  }
+
+  if (id === "ADMIN-FILTER") {
+    await localized(1280, "en");
+    await admin();
+    const filter = '#admin-content form[action="/admin/payment-attempts"]';
+    const date = filter + ' input[name="from"]';
+    for (const locale of ["en", "ua"]) {
+      await localized(1280, locale);
+      await go("/admin/payment-attempts");
+      await evaluate("document.querySelector(" + JSON.stringify(date) + ").setCustomValidity('fixture')");
+      await submit(filter);
+      await textIncludes(locale === "en" ? "Enter a valid date." : "Введіть коректну дату.", filter);
+      assert.equal(await evaluate("document.activeElement.name"), "from");
+      assert.equal(await read(date, "ariaInvalid"), "true");
+      await evaluate("document.querySelector(" + JSON.stringify(date) + ").setCustomValidity('')");
+      await fill(date, "2026-01-02");
+      await until(async () => await read(date, "ariaInvalid") === "false", "editing the date clears its error");
+      await go("/admin/payment-attempts?from=2026-01-02&to=2026-01-01");
+      await textIncludes(locale === "en" ? "Check the state, search query and date range." : "Перевірте стан, пошуковий запит і діапазон дат.", "#admin-content");
+    }
+    return pass("In UA and EN, date field constraints show the app locale, focus and clear in place. The server still reports an invalid date range.");
+  }
+
   if (id === "CAT-03") {
     await localized(1280, "en");
-    const changed = await db.productVariant.findMany({where: {productId: "qa_native", isAvailable: true}, select: {id: true}});
-    assert.ok(changed.length > 0);
-    const where = {id: {in: changed.map(({id: variant}) => variant)}};
-    await db.productVariant.updateMany({where, data: {isAvailable: false}});
+    await go("/login");
+    await submit("form:has(#admin-username)");
+    await textIncludes("Enter your administrator username.", "#admin-username-error");
+    assert.equal(await evaluate("document.activeElement.id"), "admin-username");
+    await admin();
+    const editor = "/admin/products/qa_native/edit";
+    const editorForm = "#admin-content form";
+    const status = editorForm + " [role=status]";
+    const heading = status + " h2";
+    const firstVariantToggle = async () => {
+      const draft = JSON.parse(await read('input[name="configuration"]', "value"));
+      const index = draft.combinations.findIndex((row) => row.id === "v1");
+      assert.ok(index >= 0);
+      return editorForm + ' [data-field-name="configuration.combinations.' + index + '"] input[type=checkbox]';
+    };
+    const addButton = ".sf-product-options button.w-full";
+    const where = { productId: "qa_native" };
+    const variants = await db.productVariant.findMany({ where, select: { id: true, isAvailable: true } });
+    const makeProduct = (client, id, optionMode) => client.product.create({ data: {
+      id, slug: id, name: id, nameEn: id, description: "Synthetic fixture", descriptionEn: "Synthetic fixture",
+      categoryId: "qa_category", price: 100, isOrderable: true, optionMode,
+    }, select: { id: true } });
+    const simple = await makeProduct(db, "qa-ux12-simple", "SIMPLE");
+    const empty = await makeProduct(db, "qa-ux12-empty", "COLOR_SIZE");
+    // The storefront fixtures use readable IDs, while the admin writer requires CUIDs.
+    const editable = await db.$transaction(async (tx) => {
+      const product = await makeProduct(tx, "qa-ux12-editable", "COLOR");
+      const option = await tx.productOption.create({ data: { productId: product.id, kind: "COLOR", name: "Колір" } });
+      const value = await tx.productOptionValue.create({ data: { optionId: option.id, value: "Рожевий", valueEn: "Pink" } });
+      const variant = await tx.productVariant.create({ data: {
+        productId: product.id, combinationKey: "COLOR=" + value.id, price: 100, isAvailable: false,
+      } });
+      await tx.productVariantSelection.create({ data: { productId: product.id, optionId: option.id, variantId: variant.id, valueId: value.id } });
+      const photo = await tx.productImage.create({ data: { productId: product.id, url: origin + "/images/placeholder.svg" } });
+      return { ...product, photo };
+    });
     try {
+      await go(editor);
+      assert.equal(await read(heading, "textContent"), undefined);
+      await go("/admin/products/" + simple.id + "/edit");
+      assert.equal(await read(heading, "textContent"), undefined);
+      await go("/admin/products/" + empty.id + "/edit");
+      await textIncludes("No available product combinations", heading);
+      await db.product.update({ where: { id: empty.id }, data: { isActive: false } });
+      await go("/admin/products/" + empty.id + "/edit");
+      assert.equal(await read(heading, "textContent"), undefined);
+
+      await db.productVariant.updateMany({ where, data: { isAvailable: false } });
       await go("/product/qa-colors");
-      const addButton = ".sf-product-options button.w-full";
       await waitFor(addButton);
       assert.equal(await read(addButton, "disabled"), true, "Storefront must refuse purchase");
-      await admin();
-      await go("/admin/products/qa_native/edit");
-      await waitFor("form");
-      const banner = await evaluate(`[...document.querySelectorAll('[role=alert], [role=status]')].find(el => el.getClientRects().length &&
-        /sellable|purchasable|no available variant/i.test(el.textContent))?.textContent ?? null`);
-      return banner ? pass("Storefront blocked purchase and the editor showed a prominent warning.")
-        : known("UX-12: the storefront disabled purchasing, but the edit screen showed no status or alert about the absence of sellable variants.");
+      await textIncludes("Temporarily unavailable to order", ".sf-product-options p[aria-live=polite]");
+      await go(editor);
+      await textIncludes("No available product combinations", heading);
+      const toggle = await firstVariantToggle();
+      assert.equal(await read(toggle, "checked"), false);
+      await click(toggle);
+      await textIncludes("There is an available combination in the draft", status);
+      await click(toggle);
+      await go("/admin/products/" + editable.id + "/edit");
+      await textIncludes("No available product combinations", heading);
+      await fill('textarea[name="descriptionEn"]', "Synthetic editor description");
+      await fill("#product-price", "0");
+      await submit(editorForm);
+      await textIncludes("Enter a number within the allowed range.", editorForm);
+      assert.equal(await evaluate("document.activeElement.id"), "product-price");
+      assert.equal(await read('textarea[name="descriptionEn"]', "value"), "Synthetic editor description");
+      assert.equal(await read(editorForm + ' [data-field-name="configuration.combinations.0"] input[type=checkbox]', "checked"), false);
+      assert.equal(await read('input[name="isOrderable"]', "checked"), true);
+      await fill("#product-price", "100");
+      await submit(editorForm);
+      await until(async () => (await db.product.findUniqueOrThrow({ where: { id: editable.id } })).descriptionEn === "Synthetic editor description", "valid admin edit persisted");
+      await path("/admin/products");
+      assert.equal(await db.productVariant.count({ where: { productId: editable.id, isAvailable: true } }), 0, "An unavailable configuration can still be saved");
+      assert.equal((await db.product.findUniqueOrThrow({ where: { id: editable.id } })).descriptionEn, "Synthetic editor description");
+      assert.equal((await db.productImage.findUniqueOrThrow({ where: { id: editable.photo.id } })).url, editable.photo.url);
+
+      await db.productVariant.updateMany({ where: { ...where, id: { in: ["v1", "v4"] } }, data: { isAvailable: true } });
+      await db.filament.update({ where: { id: "f1" }, data: { isAvailable: false } });
+      await localized(1280, "ua");
+      await go(editor);
+      await textIncludes("Немає доступних комбінацій товару", heading);
+      assert.equal(await read(await firstVariantToggle(), "checked"), true, "Availability is blocked by materials while the variant remains enabled");
+      await db.filament.update({ where: { id: "f1" }, data: { isAvailable: true } });
+      await go(editor);
+      assert.equal(await read(heading, "textContent"), undefined, "Restoring material availability removes the warning");
+      await localized(1280, "en");
+      await go("/product/qa-colors");
+      assert.equal(await read(addButton, "disabled"), true, "Both dimensions must be chosen");
+      await clickLabel("Pink", ".sf-product-options fieldset button");
+      assert.equal(await read(addButton, "disabled"), true, "Color alone cannot add an orderable variant");
+      await clickLabel("Small", ".sf-product-options fieldset button");
+      assert.equal(await read(addButton, "disabled"), false);
+      assert.equal(await evaluate("[...document.querySelectorAll('.sf-product-options fieldset button')].find(el => el.textContent === 'Large')?.disabled"), true);
+      await db.filament.update({ where: { id: "f2" }, data: { isAvailable: true } });
+      await go("/product/qa-colors");
+      await clickLabel("Pink", ".sf-product-options fieldset button");
+      await clickLabel("Small", ".sf-product-options fieldset button");
+      await clickLabel("Light blue", ".sf-product-options fieldset button");
+      assert.equal(await read(addButton, "disabled"), true, "Changing color clears an incompatible size without substituting another");
+      assert.equal(await evaluate("!!document.querySelector('.sf-product-options fieldset:nth-of-type(2) button[aria-pressed=true]')"), false);
+      assert.equal(await evaluate("[...document.querySelectorAll('.sf-product-options fieldset button')].find(el => el.textContent === 'Large')?.disabled"), true);
+      return pass("UA and EN editor warning covers disabled, absent and material-blocked variants, distinguishes drafts and inactive/simple products, allows saving, and clears when availability returns. Storefront blocks missing combinations and requires both dimensions after color changes.");
     } finally {
-      await db.productVariant.updateMany({where, data: {isAvailable: true}});
+      for (const row of variants) await db.productVariant.update({ where: { id: row.id }, data: { isAvailable: row.isAvailable } });
+      await db.filament.update({ where: { id: "f1" }, data: { isAvailable: true } });
+      await db.filament.update({ where: { id: "f2" }, data: { isAvailable: false } });
+      await db.product.deleteMany({ where: { id: { in: [simple.id, empty.id, editable.id] } } });
     }
   }
 

@@ -1,9 +1,9 @@
 "use client";
 
 import { useForm, useWatch } from "react-hook-form";
-import type { Control } from "react-hook-form";
+import type { Control, FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { getCheckoutSchema, type CheckoutInput } from "@/lib/validations/checkout";
+import { checkoutFieldMessage, getCheckoutSchema, type CheckoutErrorField, type CheckoutInput } from "@/lib/validations/checkout";
 import { Button } from "@/components/ui/button";
 import { CartAmount } from "@/components/cart/cart-readiness";
 import { refreshAccountCart, useCartStore } from "@/store/cart-store";
@@ -81,6 +81,12 @@ const inp =
   "w-full rounded-xl border border-ink/10 bg-white px-4 py-2.5 text-sm outline-none focus:border-pink-400 disabled:opacity-60";
 
 const NUM_STYLES = "flex h-7 w-7 items-center justify-center rounded-full bg-pink-500 text-xs font-bold text-white";
+const fieldTargets = {
+  customerName: "#customerName", customerSurname: "#customerSurname", customerPhone: "#customerPhone", customerEmail: "#customerEmail",
+  deliveryType: ".sf-delivery-options button", npCityName: "#np-city", npWarehouseRef: "#np-warehouse",
+  npWarehouseAddress: "#np-warehouse", npWarehouseSelection: "#np-warehouse", npCourierAddress: "#np-courier",
+  paymentMethod: "#checkout-payment-options button",
+} satisfies Record<CheckoutErrorField, string>;
 
 export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled: boolean; contact?: import("@/lib/validations/checkout").CheckoutContact }) {
   const { t, locale } = useLangStore();
@@ -89,6 +95,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
   const { clear, ready, verifyCart } = useCartStore();
   const router = useRouter();
   const submitLock = useRef(false);
+  const form = useRef<HTMLFormElement>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const citySearch = useCitySearch();
@@ -103,10 +110,13 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
     register,
     handleSubmit,
     setValue,
+    setError,
+    clearErrors,
     control,
     formState: { errors },
   } = useForm<CheckoutInput>({
     resolver: zodResolver(schema),
+    shouldFocusError: false,
     defaultValues: {
       ...contact,
       deliveryType:  "np_warehouse",
@@ -119,6 +129,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
   const warehouseDeliveryType = deliveryType === "np_parcel_locker" ? "np_parcel_locker" : "np_warehouse";
 
   function pickCity(c: NPCity) {
+    clearErrors(["npWarehouseRef", "npWarehouseAddress", "npWarehouseSelection"]);
     setValue("npCityRef",  c.Ref,         { shouldValidate: true });
     setValue("npCityName", c.Description, { shouldValidate: true });
     setValue("npWarehouseRef", "");
@@ -134,6 +145,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
   }
 
   function changeDelivery(id: CheckoutInput["deliveryType"]) {
+    clearErrors(["deliveryType", "npWarehouseRef", "npWarehouseAddress", "npWarehouseSelection", "npCourierAddress"]);
     setValue("deliveryType", id);
     setValue("npWarehouseRef", "");
     setValue("npWarehouseSelection", "");
@@ -146,7 +158,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
   function pickWarehouse(w: NPWarehouse) {
     const label = warehouseLabel(w);
     setValue("npWarehouseRef", w.Ref, { shouldValidate: true });
-    setValue("npWarehouseSelection", w.selection ?? "");
+    setValue("npWarehouseSelection", w.selection ?? "", { shouldValidate: true });
     setValue("npWarehouseAddress", label, { shouldValidate: true });
     setWarehouseText(label);
     setWarehousePicked(true);
@@ -192,7 +204,10 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
         router.push(result.resultUrl);
       } else {
         const pendingPaymentUrl = result.pendingPaymentUrl;
-        if (pendingPaymentUrl) {
+        if (result.field) {
+          setError(result.field, { type: "server" });
+          form.current?.querySelector<HTMLElement>(fieldTargets[result.field])?.focus();
+        } else if (pendingPaymentUrl) {
           toast.error(result.error, { action: { label: c.pendingPaymentStatus, onClick: () => router.push(pendingPaymentUrl) } });
         } else toast.error(result.error);
         void verifyCart(locale, true);
@@ -205,14 +220,22 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
     }
   };
 
-  const errorText = (field: keyof CheckoutInput) => {
-    const fields: Partial<Record<keyof CheckoutInput, keyof typeof c.validation>> = { customerName: "name", customerSurname: "surname", customerEmail: "email", customerPhone: "phone", npCityName: "city", npCourierAddress: "address" };
-    const key = fields[field];
-    return key ? c.validation[key] : deliveryType === "np_parcel_locker" ? c.validation.locker : c.validation.branch;
+  const errorText = (field: CheckoutErrorField) => checkoutFieldMessage(locale, field, deliveryType);
+  const warehouseError = errors.npWarehouseSelection ? "npWarehouseSelection" :
+    errors.npWarehouseRef || errors.npWarehouseAddress ? "npWarehouseRef" : null;
+  const errorAttributes = (id: string, invalid: boolean) => ({ "aria-invalid": invalid, "aria-describedby": invalid ? id + "-error" : undefined });
+  const focusInvalid = (invalid: FieldErrors<CheckoutInput>) => {
+    for (const field of Object.keys(fieldTargets) as CheckoutErrorField[]) {
+      const target = invalid[field] && form.current?.querySelector<HTMLElement>(fieldTargets[field]);
+      if (target) {
+        target.focus();
+        return;
+      }
+    }
   };
 
   return (
-    <form noValidate onSubmit={handleSubmit(onSubmit)} className="sf-checkout-form space-y-6">
+    <form ref={form} noValidate onSubmit={handleSubmit(onSubmit, focusInvalid)} className="sf-checkout-form space-y-6">
 
       {/* 1. Контактні дані */}
       <section className="glass rounded-xl2 p-6 shadow-soft">
@@ -222,17 +245,17 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label htmlFor="customerName" className="mb-1 block text-xs font-medium text-ink/60">{c.contact.name}</label>
-            <input placeholder={c.contact.name} className={inp} id="customerName" autoComplete="given-name" aria-invalid={!!errors.customerName} aria-describedby={errors.customerName ? "customerName-error" : undefined} {...register("customerName")} />
+            <input required placeholder={c.contact.name} className={inp} id="customerName" autoComplete="given-name" aria-invalid={!!errors.customerName} aria-describedby={errors.customerName ? "customerName-error" : undefined} {...register("customerName")} />
             {errors.customerName && <p id="customerName-error" role="alert" className="mt-1 text-xs text-pink-600">{errorText("customerName")}</p>}
           </div>
           <div>
             <label htmlFor="customerSurname" className="mb-1 block text-xs font-medium text-ink/60">{c.contact.surname}</label>
-            <input placeholder={c.contact.surname} className={inp} id="customerSurname" autoComplete="family-name" aria-invalid={!!errors.customerSurname} aria-describedby={errors.customerSurname ? "customerSurname-error" : undefined} {...register("customerSurname")} />
+            <input required placeholder={c.contact.surname} className={inp} id="customerSurname" autoComplete="family-name" aria-invalid={!!errors.customerSurname} aria-describedby={errors.customerSurname ? "customerSurname-error" : undefined} {...register("customerSurname")} />
             {errors.customerSurname && <p id="customerSurname-error" role="alert" className="mt-1 text-xs text-pink-600">{errorText("customerSurname")}</p>}
           </div>
           <div>
             <label htmlFor="customerPhone" className="mb-1 block text-xs font-medium text-ink/60">{c.contact.phone}</label>
-            <input type="tel" placeholder="+380 XX XXX XX XX" className={inp} id="customerPhone" autoComplete="tel" aria-invalid={!!errors.customerPhone} aria-describedby={errors.customerPhone ? "customerPhone-error" : undefined} {...register("customerPhone")} />
+            <input required type="tel" placeholder="+380 XX XXX XX XX" className={inp} id="customerPhone" autoComplete="tel" aria-invalid={!!errors.customerPhone} aria-describedby={errors.customerPhone ? "customerPhone-error" : undefined} {...register("customerPhone")} />
             {errors.customerPhone && <p id="customerPhone-error" role="alert" className="mt-1 text-xs text-pink-600">{errorText("customerPhone")}</p>}
           </div>
           <div>
@@ -250,12 +273,13 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
         </h2>
 
         {/* Тип */}
-        <div className="sf-delivery-options mb-5 grid grid-cols-3 gap-2">
+        <div role="group" aria-label={c.delivery.title} {...errorAttributes("checkout-delivery-options", !!errors.deliveryType)} className="sf-delivery-options mb-5 grid grid-cols-3 gap-2">
           <DeliveryBtn id="np_warehouse"     label={c.delivery.warehouse} icon="🏢" control={control} setValue={changeDelivery} />
           <DeliveryBtn id="np_parcel_locker" label={c.delivery.locker}   icon="📦" control={control} setValue={changeDelivery} />
           <DeliveryBtn id="np_courier"       label={c.delivery.courier}  icon="🚚" control={control} setValue={changeDelivery} />
         </div>
 
+        {errors.deliveryType && <p id="checkout-delivery-options-error" role="alert" className="mb-4 text-xs text-pink-600">{errorText("deliveryType")}</p>}
         {/* Поиск города */}
         <div className="relative mb-4">
           <label htmlFor="np-city" className="mb-1 flex items-center gap-1 text-xs font-medium text-ink/60">
@@ -266,6 +290,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
             <input
               value={cityText}
               onChange={(e) => {
+                clearErrors(["npWarehouseRef", "npWarehouseAddress", "npWarehouseSelection"]);
                 setCityText(e.target.value);
                 setCityPicked(false);
                 setValue("npCityRef", "");
@@ -278,7 +303,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
                 wh.clear();
                 citySearch.search(e.target.value);
               }}
-              id="np-city" placeholder={c.delivery.cityHint}
+              required id="np-city" placeholder={c.delivery.cityHint} {...errorAttributes("np-city", !!errors.npCityName)}
               className={cn(inp, "pl-9")}
               autoComplete="off"
             />
@@ -289,7 +314,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
               </span>
             )}
           </div>
-          {errors.npCityName && <p className="mt-1 text-xs text-pink-600">{errorText("npCityName")}</p>}
+          {errors.npCityName && <p id="np-city-error" role="alert" className="mt-1 text-xs text-pink-600">{errorText("npCityName")}</p>}
           {citySearch.error && <p className="mt-1 text-xs text-pink-600">{c.lookup.unavailable}</p>}
           {citySearch.error && <button type="button" className="text-sm underline" onClick={() => citySearch.search(cityText)}>{c.lookup.retry}</button>}
           {!cityPicked && !citySearch.error && !citySearch.loading && cityText.trim().length >= 2 && citySearch.cities.length === 0 &&
@@ -322,9 +347,10 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
             {(wh.error && !wh.hasMore) || !npCityRef ? (
               <input
                 className={inp}
-                id="np-warehouse" placeholder={deliveryType === "np_parcel_locker" ? c.lookup.manualLocker : c.lookup.manualBranch}
+                required id="np-warehouse" {...errorAttributes("np-warehouse", !!warehouseError)} placeholder={deliveryType === "np_parcel_locker" ? c.lookup.manualLocker : c.lookup.manualBranch}
                 value={warehouseText}
                 onChange={(e) => {
+                  clearErrors("npWarehouseSelection");
                   setWarehouseText(e.target.value);
                   setValue("npWarehouseRef", e.target.value ? "manual" : "", { shouldValidate: true });
                   setValue("npWarehouseSelection", "");
@@ -336,7 +362,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
                 <div className="relative">
                   <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/30" />
                   <input
-                    id="np-warehouse" value={warehouseText}
+                    required id="np-warehouse" value={warehouseText} {...errorAttributes("np-warehouse", !!warehouseError)}
                     className={cn(inp, "pl-9")}
                     placeholder={
                       deliveryType === "np_parcel_locker"
@@ -345,6 +371,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
                     }
                     autoComplete="off"
                     onChange={(e) => {
+                      clearErrors("npWarehouseSelection");
                       const nextValue = e.target.value;
                       setWarehouseText(nextValue);
                       setWarehousePicked(false);
@@ -385,9 +412,9 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
               }
             }}>{wh.error ? c.lookup.retry : c.lookup.more}</button>}
             {wh.limited && <p className="mt-1 text-xs text-ink/60">{c.lookup.limited}</p>}
-            {(errors.npWarehouseRef || errors.npWarehouseAddress) && (
-              <p className="mt-1 text-xs text-pink-600">
-                {errorText("npWarehouseRef")}
+            {warehouseError && (
+              <p id="np-warehouse-error" role="alert" className="mt-1 text-xs text-pink-600">
+                {errorText(warehouseError)}
               </p>
             )}
           </div>
@@ -397,11 +424,11 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
           <div>
             <label htmlFor="np-courier" className="mb-1 block text-xs font-medium text-ink/60">{c.delivery.address}</label>
             <input
-              id="np-courier" placeholder={c.delivery.addressHint}
+              required id="np-courier" placeholder={c.delivery.addressHint} {...errorAttributes("np-courier", !!errors.npCourierAddress)}
               className={inp}
               {...register("npCourierAddress")}
             />
-            {errors.npCourierAddress && <p className="mt-1 text-xs text-pink-600">{errorText("npCourierAddress")}</p>}
+            {errors.npCourierAddress && <p id="np-courier-error" role="alert" className="mt-1 text-xs text-pink-600">{errorText("npCourierAddress")}</p>}
           </div>
         )}
 
@@ -423,10 +450,11 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
         <h2 className="mb-5 font-display text-xl flex items-center gap-2">
           <span className={NUM_STYLES}>3</span> {c.payment.title}
         </h2>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div id="checkout-payment-options" role="group" aria-label={c.payment.title} {...errorAttributes("checkout-payment-options", !!errors.paymentMethod)} className="grid gap-3 sm:grid-cols-2">
           {onlineCardEnabled && <PaymentBtn id="card_online"      label={c.payment.card} icon="💳" control={control} setValue={(_, v) => setValue("paymentMethod", v)} />}
           <PaymentBtn id="cash_on_delivery" label={c.payment.cash}    icon="💵" control={control} setValue={(_, v) => setValue("paymentMethod", v)} />
         </div>
+        {errors.paymentMethod && <p id="checkout-payment-options-error" role="alert" className="mt-1 text-xs text-pink-600">{errorText("paymentMethod")}</p>}
         <input type="hidden" {...register("paymentMethod")} />
         <p className="mt-4 text-xs text-ink/40">
           {onlineCardEnabled ? c.payment.note : c.payment.unavailable}

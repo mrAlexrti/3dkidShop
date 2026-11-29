@@ -2,7 +2,7 @@
 import { useId, type Dispatch, type SetStateAction } from "react";
 import { useLangStore } from "@/store/lang-store";
 import { AdminFieldError, useAdminForm } from "./admin-form";
-import { matchesMode, needsColor, needsSize, type ProductConfiguration, type OptionKind } from "@/lib/product-configuration";
+import { matchesMode, needsColor, needsSize, usableCombination, type ProductConfiguration, type OptionKind } from "@/lib/product-configuration";
 import type { ConfigurationInput } from "@/lib/product-configuration-admin";
 import type { SizeVariant } from "@/lib/product-variants";
 import { ConfirmButton, EditorRemoveButton } from "./confirm-button";
@@ -16,6 +16,20 @@ export function initialConfigurationDraft(config?: ProductConfiguration, legacyS
     values: legacySizes.map((v) => ({ key: v.id, id: v.id, kind: "SIZE", labelUa: v.labelUa, labelEn: v.labelEn ?? "", noteUa: v.noteUa ?? "", noteEn: v.noteEn ?? "", retired: false })),
     combinations: legacySizes.map((v) => ({ draftKey: v.id, size: v.id, price: String(v.price), isAvailable: false, retired: false })) };
 }
+
+export function draftHasUsableCombination(draft: ConfigurationDraft, saved?: ProductConfiguration) {
+  const blocked = new Set(saved?.combinations.filter((row) => row.manufacturable === false).map((row) => row.id));
+  const config: ProductConfiguration = {
+    mode: draft.mode,
+    values: draft.values.filter((value) => value.labelUa.trim()).map((value) => ({ ...value, id: value.key, optionId: value.kind })),
+    combinations: draft.combinations.map((row) => ({
+      ...row, id: row.draftKey, values: { ...(row.color ? { COLOR: row.color } : {}), ...(row.size ? { SIZE: row.size } : {}) },
+      manufacturable: !row.id || !blocked.has(row.id),
+    })),
+  };
+  return config.combinations.some((row) => usableCombination(config, row));
+}
+
 export function VariantEditor({ draft, setDraft, enabled, onEnabled, legacy, history, allowNative }: {
   draft: ConfigurationDraft; setDraft: Dispatch<SetStateAction<ConfigurationDraft>>; enabled: boolean; onEnabled: (value: boolean) => void; legacy: boolean;
   history?: { page: number; pages: number; href: string };
@@ -96,7 +110,6 @@ export function VariantEditor({ draft, setDraft, enabled, onEnabled, legacy, his
           <AdminFieldError name={`configuration.combinations.${i}`} />
         </div>)}
         {draft.mode !== "SIMPLE" && <button type="button" className="min-h-11 text-sm underline" disabled={draft.combinations.length >= 400 || draft.combinations.filter((r) => !r.retired).length >= 200} onClick={() => setDraft((d) => ({ ...d, combinations: [...d.combinations, { draftKey: crypto.randomUUID(), price: "", isAvailable: false, retired: false }] }))}>{text.addCombination}</button>}
-        {draft.mode !== "SIMPLE" && !draft.combinations.some((r) => !r.retired && r.isAvailable) && <p className="text-sm">{text.empty}</p>}
       </div>
     </fieldset>
     {enabled && history && history.pages > 1 && <nav aria-label={text.history} className="flex flex-wrap gap-4 text-sm"><span>{text.history}: {history.page} / {history.pages}</span>{[-1,1].map((direction) => history.page+direction>=1 && history.page+direction<=history.pages && <a key={direction} className="min-h-11 underline" href={`${history.href}?historyPage=${history.page+direction}`} onClick={(e) => { if (pending || !window.confirm(text.historyWarning)) e.preventDefault(); }}>{direction<0?text.previous:text.next}</a>)}</nav>}

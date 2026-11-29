@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-export type AdminFieldError = "required" | "invalid" | "tooLong" | "slugInvalid" | "slugDuplicate" | "galleryLimit" | "galleryOwnership" | "galleryColor" | "parentInvalid" | "stale" | "optionDuplicate" | "combinationDuplicate" | "configurationLimit" | "nativeDisabled";
+export type AdminFieldError = "required" | "invalid" | "tooShort" | "tooLong" | "numberInvalid" | "numberRange" | "numberStep" | "selectionRequired" | "slugInvalid" | "slugDuplicate" | "galleryLimit" | "galleryOwnership" | "galleryColor" | "parentInvalid" | "stale" | "optionDuplicate" | "combinationDuplicate" | "configurationLimit" | "nativeDisabled";
 export type AdminFormResult = { error: "validation" | "saveFailed" | "notFound" | "mediaRetired" | "slugInvalid" | "slugDuplicate"; fieldErrors?: Record<string, AdminFieldError> } | void;
 export type AdminDeleteResult = { error: "categoryProducts" | "categoryChildren" | "orderHistory" | "referenced" | "deleteFailed" | "notFound" | "forbidden" } | void;
 
@@ -13,7 +13,10 @@ export function validationResult(error: z.ZodError): AdminFormResult {
         issue.code === "too_small" && issue.origin === "string" && issue.minimum === 1 ||
         issue.code === "custom" && issue.message === "required";
       const reason = issue.code === "custom" && ["optionDuplicate", "combinationDuplicate", "configurationLimit"].includes(issue.message ?? "") ? issue.message as AdminFieldError : null;
-      fieldErrors[field] = reason ?? (required ? "required" : issue.code === "too_big" && issue.origin === "string" ? "tooLong" : "invalid");
+      fieldErrors[field] = reason ?? (required ? "required" :
+        issue.code === "too_small" && issue.origin === "string" ? "tooShort" :
+        issue.code === "too_big" && issue.origin === "string" ? "tooLong" :
+        (issue.code === "too_small" || issue.code === "too_big") && issue.origin === "number" ? "numberRange" : "invalid");
     }
   }
   return { error: "validation", fieldErrors };

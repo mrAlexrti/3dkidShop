@@ -8,12 +8,11 @@ import { prisma } from "@/lib/prisma";
 import { readServerEnv } from "@/lib/server-env";
 import { passwordFits } from "./password";
 export { passwordFits } from "./password";
+export { emailInput, identifier } from "./form-validation";
 
 export const sessionSeconds = 60 * 60 * 24 * 14;
 export const customerSecret = () => readServerEnv("CUSTOMER_AUTH_SECRET");
-export const emailInput = z.string().trim().max(254).email().toLowerCase();
 export const tokenInput = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
-export const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 
 export function customerOrigin() {
   try {

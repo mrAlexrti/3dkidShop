@@ -10,7 +10,7 @@ import { getLocale } from "@/lib/i18n-server";
 import { translations } from "@/lib/i18n";
 import { getCategoryTree } from "@/lib/categories";
 import { getLegacySizes, getSizeVariants } from "@/lib/product-variants";
-import { productConfiguration } from "@/lib/product-configuration";
+import { needsColor, needsSize, productConfiguration, usableCombination } from "@/lib/product-configuration";
 import { adminAvailabilityVariantInclude, variantFilamentSummary } from "@/lib/product-query";
 import { variantHistoryPage } from "@/lib/admin-variant-history";
 import { nativeVariantWritesEnabled } from "@/lib/variant-rollout";
@@ -29,6 +29,8 @@ export default async function EditProductPage({ params, searchParams }: { params
   const config = productConfiguration({ ...product, variants: product.variants.map((row) => ({
     ...row, filamentGroups: row.filamentGroups.filter((group) => !group.alternatives.length),
   })) });
+  const noSavedCombination = product.isActive && product.isOrderable && (needsColor(config.mode) || needsSize(config.mode)) &&
+    !config.combinations.some((row) => usableCombination(config, row));
   const history = variantHistoryPage(config, Number((await searchParams)?.historyPage ?? 1));
   const byId = new Map(config.combinations.map((row) => [row.id, row]));
   const summary = t.filamentSummary;
@@ -69,6 +71,7 @@ export default async function EditProductPage({ params, searchParams }: { params
           action={boundUpdate}
           defaults={{
             optionMode: product.optionMode, variantRevision: product.variantRevision, configuration: history.configuration,
+            noSavedCombination,
             history: { page: history.page, pages: history.pages, href: `/admin/products/${encodeURIComponent(id)}/edit` },
             variants: getSizeVariants(product.options),
             legacySizes: getLegacySizes(product.options),

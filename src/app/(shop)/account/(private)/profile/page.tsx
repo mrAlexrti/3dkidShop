@@ -45,7 +45,7 @@ export default async function CustomerProfile() {
         <div className="ac-security-action">
           <h3>{t.changeEmail}</h3><p>{t.emailHint}</p>
           <AccountForm action={requestAccountEmail.bind(null, "emailOld")} button={t.sendLink}>
-            <AccountField name="email" label={t.newEmail} type="email" maxLength={254} />
+            <AccountField name="email" label={t.newEmail} type="email" autoComplete="email" maxLength={254} />
           </AccountForm>
         </div>
         {!authentication.passwordHash && <div className="ac-security-action">

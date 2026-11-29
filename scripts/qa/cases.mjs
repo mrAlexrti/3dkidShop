@@ -31,6 +31,7 @@ add("database", "catalog", [
 add("database", "checkout", [
   ["DB-ORDER", "QA-06/08/09", "Keep historical variant and price snapshots, reject stale prices and retry the same mocked Mono invoice.", "PASS APP-PG 4:"],
   ["DB-COD", "QA-06", "Accept a configured item at its server-authoritative price without opening an online invoice.", "PASS APP-PG 7:"],
+  ["DB-VALIDATION", "QA-06", "Reject malformed direct checkout payloads with localized, safe field errors.", "PASS direct checkout rejects invalid payloads"],
 ]);
 add("fixture", "checkout", [
   ["EMAIL-01", "QA-02/03/06/08", "Render and validate all 44 localized branded email templates without mail delivery.", "PASS 44 localized HTML/plain-text templates,"],
@@ -95,7 +96,7 @@ add("focused", "auth", [
   ["LOGIN-UA", "QA-14", "Remask a revealed password upon rejection, preserve both fields and retry successfully in Ukrainian on mobile."],
 ]);
 add("focused", "account", [
-  ["PROFILE-01", "QA-04", "Save valid personal details and retain an editable invalid phone with relevant feedback."],
+  ["PROFILE-01", "QA-04", "Preserve and correct an invalid phone, and localize account validation in UA and EN with a Russian-language browser."],
   ["PROFILE-02", "QA-04", "Offer a visible change-password action to customers with an existing password."],
 ]);
 add("focused", "favorites", [
@@ -111,9 +112,13 @@ add("focused", "payment", [
 add("focused", "delivery", [
   ["DEL-01", "QA-06/07", "Return fixture city, branch and locker results and handle an upstream error through the app route."],
   ["DEL-02", "QA-06/07", "Use city, branch and locker controls and place an isolated COD order with manual delivery fallback."],
+  ["CHECKOUT-VALIDATION", "QA-06/07", "Focus and describe localized contact and delivery errors while preserving editable checkout drafts."],
 ]);
 add("focused", "catalog", [
   ["CAT-03", "QA-11", "Disable purchase and provide a prominent admin warning when no variant can be sold."],
+]);
+add("focused", "admin", [
+  ["ADMIN-FILTER", "QA-09/10", "Localize date field constraints and preserve the payment filters' server-side date range validation."],
 ]);
 add("focused", "performance", [
   ["PERF-01A", null, "Navigate home to catalog, change category, use autocomplete, filter and visit a product twice as a guest."],

@@ -14,13 +14,9 @@ import { consumeChallenge, sendChallenge, type EmailPurpose } from "./challenges
 import { emailPurposes } from "./email-template";
 import { activeCustomerSession, customerSession, lockCustomer, revokeCustomerSession } from "./session";
 import { customerOrigin, customerPost, emailInput, hashPassword, identifier, passwordFits, rateLimit, tokenHash, tokenInput } from "./security";
-import { passwordCreationError } from "./password";
+import { emailFieldError, passwordFieldErrors, profileInput, type AccountFieldErrors } from "./form-validation";
 
-export type AccountResult = "ok" | "sent" | "invalid" | "failed" | "signinError" | "rate" | "unavailable" | "passwordRequirements" | "passwordLengthLimit" | "passwordMismatch";
-const profileInput = z.object({
-  firstName: z.string().trim().max(100), lastName: z.string().trim().max(100),
-  phone: z.string().trim().max(32).refine((value) => !value || (/^[+\d\s()-]+$/.test(value) && /^\d{10,15}$/.test(value.replace(/\D/g, "")))),
-});
+export type AccountResult = "ok" | "sent" | "invalid" | "failed" | "signinError" | "rate" | "unavailable" | { fields: AccountFieldErrors };
 const needsPassword = new Set(["register", "reset", "addPassword"]);
 
 function resetContext(user: { passwordHash: string | null; emailVerified: Date | null }) {
@@ -39,7 +35,9 @@ export async function signInCustomer(_: AccountResult | null, data: FormData): P
   if (!(data instanceof FormData)) return "invalid";
   const email = emailInput.safeParse(data.get("email"));
   const password = data.get("password");
-  if (!email.success || typeof password !== "string" || !passwordFits(password)) return "signinError";
+  if (!email.success) return { fields: { email: emailFieldError(data.get("email")) ?? "emailInvalid" } };
+  if (typeof password !== "string" || !password) return { fields: { password: "passwordRequired" } };
+  if (!passwordFits(password)) return "signinError";
   try {
     if (await customerSignInUrl("credentials", { email: email.data, password }) === `${customerOrigin()}/account`) redirect("/account");
   } catch (error) {
@@ -57,11 +55,18 @@ export async function signOutCustomer() {
 
 export async function updateProfile(_: AccountResult | null, data: FormData): Promise<AccountResult> {
   if (!await customerPost()) return "unavailable";
-  if (!(data instanceof FormData)) return "invalid";
+  if (!(data instanceof FormData)) return "failed";
   const session = await customerSession();
-  if (!session) return "invalid";
+  if (!session) return "unavailable";
   const input = profileInput.safeParse({ firstName: data.get("firstName"), lastName: data.get("lastName"), phone: data.get("phone") });
-  if (!input.success) return "invalid";
+  if (!input.success) {
+    const fields: AccountFieldErrors = {};
+    for (const { path: [field] } of input.error.issues) {
+      if (field === "phone") fields.phone = "phoneInvalid";
+      if (field === "firstName" || field === "lastName") fields[field] = typeof data.get(field) === "string" ? "tooLong" : "invalid";
+    }
+    return { fields };
+  }
   const result = await prisma.$transaction(async (tx) => {
     if (!await lockCustomer(tx, session.id) || !await activeCustomerSession(tx, session.id, session.binding)) return false;
     await tx.user.update({ where: { id: session.id }, data: {
@@ -69,7 +74,7 @@ export async function updateProfile(_: AccountResult | null, data: FormData): Pr
     }, select: { id: true } });
     return true;
   });
-  return result ? "ok" : "invalid";
+  return result ? "ok" : "unavailable";
 }
 
 export async function requestAccountEmail(mode: "register" | "reset" | "verify" | "addPassword" | "emailOld" | "claim", _: AccountResult | null, data: FormData): Promise<AccountResult> {
@@ -78,7 +83,7 @@ export async function requestAccountEmail(mode: "register" | "reset" | "verify" 
   const locale = await getLocale();
   if (mode === "register" || mode === "reset") {
     const email = emailInput.safeParse(data.get("email"));
-    if (!email.success) return "invalid";
+    if (!email.success) return { fields: { email: emailFieldError(data.get("email")) ?? "emailInvalid" } };
     if (!await rateLimit(`email:${mode}`, email.data, 5)) return "sent";
     const [user] = await prisma.$queryRaw<Pick<User, "id" | "role" | "passwordHash" | "emailVerified">[]>`
       SELECT id, role, "passwordHash", "emailVerified" FROM public."User" WHERE lower(email) = ${email.data}`;
@@ -104,12 +109,13 @@ export async function requestAccountEmail(mode: "register" | "reset" | "verify" 
   }
   if (mode === "emailOld") {
     const email = emailInput.safeParse(data.get("email"));
-    if (!email.success || email.data === session.email) return "invalid";
+    if (!email.success) return { fields: { email: emailFieldError(data.get("email")) ?? "emailInvalid" } };
+    if (email.data === session.email) return { fields: { email: "emailUnchanged" } };
     // The current mailbox authorizes this precise destination.
     return await sendChallenge({ ...common, purpose: mode, context: JSON.stringify([session.binding, email.data]) }, locale) ? "sent" : "failed";
   }
   const number = identifier.safeParse(data.get("number"));
-  if (!number.success) return "invalid";
+  if (!number.success) return { fields: { number: data.get("number") ? "orderNumberInvalid" : "required" } };
   const order = await prisma.order.findFirst({
     where: { number: number.data, customerId: null,
       customerEmail: { equals: session.email, mode: "insensitive" }, ...customerVisibleOrder },
@@ -127,8 +133,8 @@ export async function confirmAccountEmail(mode: EmailPurpose, _: AccountResult |
   if (!purpose.success || !token.success) return "invalid";
   const password = needsPassword.has(mode) ? data.get("password") : null;
   if (needsPassword.has(mode)) {
-    const error = passwordCreationError(password, data.get("confirmPassword"));
-    if (error) return error;
+    const fields = passwordFieldErrors(password, data.get("confirmPassword"));
+    if (fields) return { fields };
   }
   const publicProof = mode === "register" || mode === "reset";
   const session = publicProof ? null : await customerSession();

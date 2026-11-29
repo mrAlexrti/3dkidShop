@@ -3,24 +3,36 @@
 import { startTransition, useActionState, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type FormEvent, type ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { unstable_rethrow, useRouter } from "next/navigation";
 import { ArrowRight, CircleCheck, Eye, EyeOff } from "lucide-react";
 import { useLangStore } from "@/store/lang-store";
 import type { AccountResult } from "@/lib/customer/actions";
 import type { GoogleResult } from "@/lib/customer/google";
 import type { EmailPurpose } from "@/lib/customer/challenges";
-import { passwordCreationError } from "@/lib/customer/password";
+import { AccountValidation, useAccountFieldError, useAccountValidation } from "./account-validation";
 
 type Action = (state: AccountResult | null, data: FormData) => Promise<AccountResult>;
 export function AccountForm({ action, button, children, intro, token = false, done, refresh = false, confirmMode, retainOnError = false }: {
   action: Action; button: string; children?: ReactNode; intro?: ReactNode; token?: boolean; done?: string; refresh?: boolean; confirmMode?: EmailPurpose; retainOnError?: boolean;
 }) {
-  const [result, submit, pending] = useActionState(action, null);
+  const [showResult, setShowResult] = useState(false);
+  const [result, submit, pending] = useActionState(async (previous: AccountResult | null, data: FormData) => {
+    try {
+      const response = await action(previous, data);
+      if (typeof response === "object") validation.show(response.fields);
+      setShowResult(true);
+      return response;
+    } catch (error) {
+      unstable_rethrow(error);
+      setShowResult(true);
+      return "failed";
+    }
+  }, null);
+  const validation = useAccountValidation(pending);
   const [proof, setProof] = useState<string | null>(null);
-  const [fieldError, setFieldError] = useState<ReturnType<typeof passwordCreationError>>(null);
   const submitting = useRef(false);
   const completionHeading = useRef<HTMLHeadingElement>(null);
-  const form = useRef<HTMLFormElement>(null);
+  const { form } = validation;
   const { t } = useLangStore();
   const router = useRouter();
   useEffect(() => {
@@ -43,7 +55,7 @@ export function AccountForm({ action, button, children, intro, token = false, do
     const abandon = () => form.current?.reset();
     window.addEventListener("pagehide", abandon);
     return () => window.removeEventListener("pagehide", abandon);
-  }, [retain]);
+  }, [retain, form]);
   const completion = result === "ok" && passwordMode ? t.account.completion[passwordMode] : null;
   const completed = Boolean(completion);
   useEffect(() => {
@@ -59,35 +71,24 @@ export function AccountForm({ action, button, children, intro, token = false, do
   </section>;
 
   function validate(event: FormEvent<HTMLFormElement>) {
-    if (submitting.current || (token && !proof)) {
-      event.preventDefault();
-      return;
-    }
-    if (passwordMode) {
-      const data = new FormData(event.currentTarget);
-      const problem = passwordCreationError(data.get("password"), data.get("confirmPassword"));
-      setFieldError(problem);
-      if (problem) {
-        event.preventDefault();
-        event.currentTarget.querySelector<HTMLInputElement>(problem === "passwordMismatch" ? '[name="confirmPassword"]' : '[name="password"]')?.focus();
-        return;
-      }
-    }
+    event.preventDefault();
+    if (submitting.current || (token && !proof)) return;
+    setShowResult(false);
+    const data = new FormData(event.currentTarget);
+    if (!validation.validate(data, Boolean(passwordMode))) return;
     submitting.current = true;
-    if (retain) {
-      // Dispatch directly so React does not reset uncontrolled fields on an
-      // operational rejection. Passwords stay in this form's DOM and FormData.
-      event.preventDefault();
-      const data = new FormData(event.currentTarget);
-      startTransition(() => submit(data));
-    }
+    // Function-valued form actions reset uncontrolled fields even when the
+    // action returns validation errors. Dispatch without invoking that reset.
+    startTransition(() => submit(data));
   }
   const finished = !!done && (result === "ok" || (token && result === "sent"));
   const successful = result === "ok" || result === "sent";
-  const shown = fieldError || result;
-  const invalidLink = token && (proof === "" || (result === "invalid" && !fieldError));
+  const shown = showResult && !pending && typeof result === "string"
+    ? result === "invalid" && !token ? "failed" : result : null;
+  const invalidLink = token && (proof === "" || shown === "invalid");
   const recovery = confirmMode === "register" || confirmMode === "reset" ? `/account/sign-in?mode=${confirmMode}` : "/account/profile";
-  return <>{intro}<form ref={form} action={submit} onSubmit={validate} className="ac-form" aria-busy={pending}>
+  return <>{intro}<AccountValidation.Provider value={validation.errors}>
+    <form ref={form} action={submit} noValidate onSubmit={validate} onInput={validation.clear} className="ac-form" aria-busy={pending}>
     <fieldset disabled={pending || finished}>
       {children}
       {token && <input type="hidden" name="token" value={proof ?? ""} />}
@@ -100,7 +101,7 @@ export function AccountForm({ action, button, children, intro, token = false, do
     </p>}
     {invalidLink && <Link className="ac-text-link" href={recovery} prefetch={false}>{t.account.requestNewLink}<ArrowRight size={16} aria-hidden="true" /></Link>}
     {finished && <Link className="ac-text-link" href={done} prefetch={false}>{done === "/account/sign-in" ? t.account.signIn : t.account.title}<ArrowRight size={16} aria-hidden="true" /></Link>}
-  </form></>;
+  </form></AccountValidation.Provider></>;
 }
 
 export function GoogleForm({ intent = "signin" }: { intent?: "signin" | "register" | "link" }) {
@@ -110,14 +111,16 @@ export function GoogleForm({ intent = "signin" }: { intent?: "signin" | "registe
   const inFlight = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<keyof typeof t.account.result>();
+  const validation = useAccountValidation(pending);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (inFlight.current) return;
     const form = event.currentTarget;
     const fields = new FormData(form);
+    setError(undefined);
+    if (!validation.validate(fields)) return;
     const data = new URLSearchParams({ mode: link ? "link" : "signin", password: String(fields.get("password") ?? "") });
     inFlight.current = true;
-    setError(undefined);
     setPending(true);
     try {
       const response = await fetch("/api/customer-auth/start/google", { method: "POST", body: data, cache: "no-store" });
@@ -127,15 +130,16 @@ export function GoogleForm({ intent = "signin" }: { intent?: "signin" | "registe
         window.location.assign(result.url);
         return;
       }
-      setError(result.error);
+      if (link && result.error === "signinError") validation.show({ password: "passwordIncorrect" });
+      else setError(result.error === "invalid" ? "failed" : result.error);
     } catch {
       setError("failed");
     }
-    form.reset();
     inFlight.current = false;
     setPending(false);
   }
-  return <form method="post" action="/api/customer-auth/start/google" onSubmit={submit} className="ac-form" aria-busy={pending}>
+  return <AccountValidation.Provider value={validation.errors}>
+    <form ref={validation.form} method="post" action="/api/customer-auth/start/google" noValidate onSubmit={submit} onInput={validation.clear} className="ac-form" aria-busy={pending}>
     <input type="hidden" name="mode" value={link ? "link" : "signin"} />
     {link && <AccountField name="password" label={t.account.password} type="password" autoComplete="current-password" maxLength={72} />}
     <button type="submit" disabled={pending} className="ac-google-button">
@@ -143,7 +147,7 @@ export function GoogleForm({ intent = "signin" }: { intent?: "signin" | "registe
       <span>{label}</span>
     </button>
     {error && <p className="ac-feedback" role="alert">{t.account.result[error]}</p>}
-  </form>;
+  </form></AccountValidation.Provider>;
 }
 
 function PasswordInput(props: ComponentPropsWithoutRef<"input">) {
@@ -176,11 +180,17 @@ export function AccountField({ label, name, type = "text", defaultValue, autoCom
   label: string; name: string; type?: string; defaultValue?: string | null; autoComplete?: string; required?: boolean; maxLength?: number; help?: string;
 }) {
   const id = useId();
+  const error = useAccountFieldError(name);
+  const { t } = useLangStore();
+  const message = error && (error === "passwordRequirements" || error === "passwordLengthLimit" || error === "passwordMismatch"
+    ? t.account.result[error] : t.account.validation[error]);
+  const describedBy = [help && id + "-help", error && id + "-error"].filter(Boolean).join(" ");
   const props = { id, name, defaultValue: defaultValue ?? undefined, autoComplete, required, maxLength,
-    "aria-describedby": help ? `${id}-help` : undefined };
+    "aria-invalid": Boolean(error), "aria-describedby": describedBy || undefined };
   return <div className="ac-field">
     <label htmlFor={id}>{label}</label>
     {type === "password" ? <PasswordInput {...props} /> : <input {...props} type={type} />}
     {help && <small id={`${id}-help`}>{help}</small>}
+    {message && <p id={id + "-error"} className="ac-feedback ac-field-error" role="alert">{message}</p>}
   </div>;
 }

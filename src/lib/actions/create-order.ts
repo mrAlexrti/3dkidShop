@@ -13,7 +13,7 @@ import { verifiedPaymentRetry, type PaymentRetrySource } from "@/lib/payments/re
 
 import { translations, type Locale } from "@/lib/i18n";
 import { prisma } from "@/lib/prisma";
-import { getCheckoutSchema } from "@/lib/validations/checkout";
+import { checkoutErrorField, checkoutFieldMessage, getCheckoutSchema, type CheckoutErrorField } from "@/lib/validations/checkout";
 import type { CartItem } from "@/types";
 import { DELIVERY_LABELS, PAYMENT_LABELS } from "@/lib/validations/checkout";
 import { notifyOrderCreated } from "@/lib/notifications/orders";
@@ -36,7 +36,7 @@ import { canReplaceCartPayment, findRelatedCartPayments, matchesPaymentPlan, rec
 
 export type CreateOrderResult =
   | { success: true; orderNumber: string | null; emailSent: boolean; resultUrl: string; payment?: HostedCheckout }
-  | { success: false; error: string; pendingPaymentUrl?: string };
+  | { success: false; error: string; pendingPaymentUrl?: string; field?: CheckoutErrorField };
 
 type PricedOrderItem = {
   productVariantId?: string;
@@ -159,13 +159,15 @@ export async function createOrder(
   requirePriceMatch = false,
   accountCart?: unknown
 ): Promise<CreateOrderResult> {
-  const errors = translations[locale === "en" ? "en" : "ua"].checkout.errors;
+  const language = locale === "en" ? "en" : "ua";
+  const errors = translations[language].checkout.errors;
   const pendingPayment = (reference: string, error: string = errors.pendingPayment): CreateOrderResult => ({ success: false, error,
     pendingPaymentUrl: getAttemptResultPath(reference) });
-  const parsed = getCheckoutSchema(locale === "en" ? "en" : "ua").safeParse(data);
+  const parsed = getCheckoutSchema(language).safeParse(data);
   if (!parsed.success) {
-    const msg = parsed.error.issues[0]?.message ?? errors.invalid;
-    return { success: false, error: msg };
+    const field = checkoutErrorField(parsed.error.issues[0]?.path[0]);
+    const deliveryType = data && typeof data === "object" && "deliveryType" in data ? data.deliveryType : undefined;
+    return field ? { success: false, field, error: checkoutFieldMessage(language, field, deliveryType) } : { success: false, error: errors.invalid };
   }
   if (!items || items.length === 0) {
     return { success: false, error: errors.empty };
@@ -233,7 +235,7 @@ export async function createOrder(
   const manualWarehouse = d.npWarehouseRef === "manual";
   if (d.deliveryType !== "np_courier" && !manualWarehouse &&
       !validWarehouseSelection(d.npCityRef, d.npWarehouseRef, d.deliveryType, d.npWarehouseAddress ?? "", npWarehouseSelection)) {
-    return { success: false, error: translations[locale === "en" ? "en" : "ua"].checkout.lookup.invalidSelection };
+    return { success: false, field: "npWarehouseSelection", error: checkoutFieldMessage(language, "npWarehouseSelection", d.deliveryType) };
   }
   const onlineConfig = d.paymentMethod === "card_online" ? getOnlinePaymentConfig() : null;
   if (d.paymentMethod === "card_online" && retrySource) {

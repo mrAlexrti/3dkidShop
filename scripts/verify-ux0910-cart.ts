@@ -232,6 +232,14 @@ async function run() {
   });
   const details = { customerName: "Cart", customerSurname: "Fixture", customerPhone: "0501112222", deliveryType: "np_warehouse",
     npCityName: "Local city", npWarehouseRef: "manual", npWarehouseAddress: "Fixture", paymentMethod: "cash_on_delivery" };
+  assert.deepEqual(await createOrder({ ...details, customerPhone: 123 }, [], "en"), {
+    success: false, field: "customerPhone", error: "Enter a valid phone number (10–15 digits)",
+  });
+  assert.deepEqual(await createOrder({ ...details, customerEmail: "bad@" }, [], "ua"), {
+    success: false, field: "customerEmail", error: "Введіть коректний email",
+  });
+  assert.deepEqual(await createOrder(null, [], "en"), { success: false, error: "Check your order details" });
+  console.log("PASS direct checkout rejects invalid payloads with localized field errors and a safe fallback");
   const submit = (items: CartItem[], revision: number, method = "cash_on_delivery", key = randomUUID(), locale: Locale = "en") =>
     createOrder({ ...details, paymentMethod: method }, items, locale, key, undefined, true, { scope, revision });
   const current = async (method = "cash_on_delivery", key = randomUUID(), locale: Locale = "en") => {

@@ -11,13 +11,14 @@ import { AdminForm, AdminFieldError, AdminSaveButton } from "@/components/admin/
 import { GalleryEditor } from "@/components/admin/gallery-editor";
 import type { ProductPhoto } from "@/lib/product-gallery-admin";
 import type { LegacySize, SizeVariant } from "@/lib/product-variants";
-import { VariantEditor, initialConfigurationDraft } from "./variant-editor";
+import { VariantEditor, draftHasUsableCombination, initialConfigurationDraft } from "./variant-editor";
 import type { ProductConfiguration, OptionMode } from "@/lib/product-configuration";
 
 type ProductDefaults = {
   optionMode?: OptionMode;
   variantRevision?: number;
   configuration?: ProductConfiguration;
+  noSavedCombination?: boolean;
   history?: { page: number; pages: number; href: string };
   variants?: SizeVariant[];
   legacySizes?: LegacySize[];
@@ -58,6 +59,13 @@ export function ProductForm({
   const [nativeEditing, setNativeEditing] = useState(!legacy && (Boolean(defaults) || allowNative));
   const [configurationDraft, setConfigurationDraft] = useState(() => initialConfigurationDraft(defaults?.configuration, defaults?.variants));
   const [slugState, setSlugState] = useState({ name: defaults?.name ?? "", slug: defaults?.slug ?? "", manual: Boolean(defaults) });
+  const [active, setActive] = useState(defaults?.isActive ?? true);
+  const [orderable, setOrderable] = useState(defaults?.isOrderable ?? false);
+  const savedUnavailable = Boolean(defaults?.noSavedCombination);
+  const checkDraft = allowNative && nativeEditing && active && orderable && configurationDraft.mode !== "SIMPLE";
+  const draftUsable = checkDraft && draftHasUsableCombination(configurationDraft, defaults?.configuration);
+  const draftUnavailable = checkDraft && !draftUsable;
+  const availability = t.variantConfig.availability;
 
   const inputClass =
     "w-full rounded-xl border border-ink/10 bg-white px-4 py-2.5 text-sm outline-none focus:border-pink-400";
@@ -67,6 +75,13 @@ export function ProductForm({
       className="glass max-w-2xl space-y-5 rounded-xl2 p-4 shadow-soft sm:p-6"
     >
       <input type="hidden" name="variantRevision" value={defaults?.variantRevision ?? 0} />
+      <div role="status">
+        {(savedUnavailable || draftUnavailable) && <section className="space-y-1 rounded-xl border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950">
+          <h2 className="font-semibold">{availability.title}</h2>
+          <p>{savedUnavailable ? availability.saved : availability.draft}</p>
+          {savedUnavailable && draftUsable && <p>{availability.restored}</p>}
+        </section>}
+      </div>
       <div>
         <label htmlFor="product-name-ua" className="mb-1 block text-sm font-medium">{tp.nameUa} *</label>
         <input id="product-name-ua" name="name" minLength={2} value={slugState.name} onChange={(event) => setSlugState((state) => slugFromNameChange(state, event.target.value))} required className={inputClass} /><AdminFieldError name="name" />
@@ -112,7 +127,7 @@ export function ProductForm({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
-            <input name="isOrderable" type="checkbox" defaultChecked={defaults?.isOrderable ?? false} />
+            <input name="isOrderable" type="checkbox" checked={orderable} onChange={(event) => setOrderable(event.target.checked)} />
             {tp.isOrderable}
           </label>
         </div>
@@ -147,7 +162,7 @@ export function ProductForm({
           <input type="checkbox" name="isNew" defaultChecked={defaults?.isNew} /> {tp.isNew}
         </label>
         <label className="flex items-center gap-2">
-          <input type="checkbox" name="isActive" defaultChecked={defaults?.isActive ?? true} /> {tp.active}
+          <input type="checkbox" name="isActive" checked={active} onChange={(event) => setActive(event.target.checked)} /> {tp.active}
         </label>
       </div>
 

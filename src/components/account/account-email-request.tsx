@@ -6,6 +6,7 @@ import { MailCheck } from "lucide-react";
 import { useLangStore } from "@/store/lang-store";
 import type { AccountResult } from "@/lib/customer/actions";
 import { AccountField } from "./account-form";
+import { AccountValidation, useAccountValidation } from "./account-validation";
 
 export function AccountEmailRequest({ mode, action, children }: {
   mode: "register" | "reset"; action: (data: FormData) => Promise<AccountResult>; children?: ReactNode;
@@ -14,8 +15,9 @@ export function AccountEmailRequest({ mode, action, children }: {
   const [ready, setReady] = useState(false);
   const [address, setAddress] = useState("");
   const [sent, setSent] = useState(false);
-  const [error, setError] = useState<AccountResult | null>(null);
+  const [error, setError] = useState<Extract<AccountResult, string> | null>(null);
   const [pending, setPending] = useState(false);
+  const validation = useAccountValidation(pending);
   const [seconds, setSeconds] = useState(0);
   const inFlight = useRef(false);
   const deadline = useRef(0);
@@ -47,7 +49,8 @@ export function AccountEmailRequest({ mode, action, children }: {
         setAddress(email);
         setSeconds(60);
         setSent(true);
-      } else setError(result);
+      } else if (typeof result === "object") validation.show(result.fields);
+      else setError(result === "invalid" ? "failed" : result);
     } catch {
       setError("failed");
     } finally {
@@ -58,8 +61,9 @@ export function AccountEmailRequest({ mode, action, children }: {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const email = String(new FormData(event.currentTarget).get("email") ?? "").trim();
-    void request(email);
+    const data = new FormData(event.currentTarget);
+    setError(null);
+    if (validation.validate(data)) void request(String(data.get("email")).trim());
   }
 
   const feedback = error && <p className="ac-feedback" role="alert">{t.account.result[error]}</p>;
@@ -82,8 +86,8 @@ export function AccountEmailRequest({ mode, action, children }: {
     </div>
   </section>;
 
-  return <>
-    <form method="post" className="ac-form" onSubmit={submit} aria-busy={pending}>
+  return <AccountValidation.Provider value={validation.errors}>
+    <form ref={validation.form} method="post" className="ac-form" noValidate onSubmit={submit} onInput={validation.clear} aria-busy={pending}>
       <fieldset disabled={!ready || pending}>
         <AccountField label={t.account.email} name="email" type="email" autoComplete="email" maxLength={254} defaultValue={address} />
         <button className="ac-button" type="submit">{pending ? t.common.loading : t.account.sendLink}</button>
@@ -91,5 +95,5 @@ export function AccountEmailRequest({ mode, action, children }: {
       {feedback}
     </form>
     {children}
-  </>;
+  </AccountValidation.Provider>;
 }

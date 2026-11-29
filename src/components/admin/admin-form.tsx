@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useLangStore } from "@/store/lang-store";
 import type { AdminFieldError as FieldErrorCode, AdminFormResult } from "@/lib/admin-form-validation";
+import { constraintError } from "@/lib/form-constraints";
 
 const FormContext = createContext({ errors: {} as Record<string, FieldErrorCode>, pending: false, uploading: false, ready: false, id: "admin-form",
   uploadStateChanged: (_name: string, _busy: boolean) => { void _name; void _busy; } });
@@ -41,7 +42,7 @@ export function AdminForm({ action, successHref, children, className }: {
     if (busy) uploads.current.add(name); else uploads.current.delete(name);
     setUploading(uploads.current.size > 0);
   }, []);
-  function showErrors(fields: Record<string, FieldErrorCode>) {
+  function showErrors(fields: Record<string, FieldErrorCode>, focusFirst = true) {
     setErrors(fields);
     // Attribute updates are scoped to this form. Values/defaults are never reset.
     const form = formRef.current; if (!form) return;
@@ -52,21 +53,30 @@ export function AdminForm({ action, successHref, children, className }: {
       else control.removeAttribute("aria-invalid");
       if (described.length) control.setAttribute("aria-describedby", described.join(" ")); else control.removeAttribute("aria-describedby");
     }
-    const first = Object.keys(fields)[0];
     const nodes = Array.from(form.querySelectorAll<HTMLElement>("[name], [data-field-name]"));
+    if (!focusFirst) return;
+    const first = Object.keys(fields)[0];
     const target = nodes.find((node) => (node.getAttribute("name") === first && node.getAttribute("type") !== "hidden") || node.dataset.fieldName === first) ??
       nodes.find((node) => node.dataset.fieldName === first?.split(".")[0]);
     pendingFocus.current = target ?? null;
     if (!target?.matches(":disabled")) { target?.focus(); target?.scrollIntoView({ block: "nearest", behavior: "auto" }); }
+  }
+  function clearFieldError(event: FormEvent<HTMLFormElement>) {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement) || !errors[target.name]) return;
+    const next = { ...errors };
+    delete next[target.name];
+    showErrors(next, false);
   }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!ready || submitting.current || uploads.current.size) return;
     const form = event.currentTarget; const fields: Record<string, FieldErrorCode> = {};
     for (const control of Array.from(form.elements)) {
-      if (!(control instanceof HTMLInputElement || control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement) || !control.willValidate || control.validity.valid) continue;
+      if (!(control instanceof HTMLInputElement || control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement)) continue;
+      const error = constraintError(control);
       const name = control.name || control.closest<HTMLElement>("[data-field-name]")?.dataset.fieldName;
-      if (name) fields[name] = control.validity.valueMissing ? "required" : "invalid";
+      if (name && error) fields[name] = error;
     }
     setFailure(null); showErrors(fields); if (Object.keys(fields).length) return;
     const data = new FormData(form); submitting.current = true;
@@ -86,7 +96,7 @@ export function AdminForm({ action, successHref, children, className }: {
     });
   }
   return <FormContext.Provider value={{ errors, pending, uploading, ready, id, uploadStateChanged }}>
-    <form ref={formRef} method="post" noValidate onSubmit={submit} className={`${className ?? ""} [&_[aria-invalid=true]]:border-red-500 [&_[aria-invalid=true]]:ring-1 [&_[aria-invalid=true]]:ring-red-200`}>
+    <form ref={formRef} method="post" noValidate onSubmit={submit} onInput={clearFieldError} className={`${className ?? ""} [&_[aria-invalid=true]]:border-red-500 [&_[aria-invalid=true]]:ring-1 [&_[aria-invalid=true]]:ring-red-200`}>
       {Object.keys(errors).length > 0 && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{t.admin.validation.summary} ({Object.keys(errors).length})</div>}
       {failure && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{failure === "mediaRetired" ? t.admin.media.retired : t.admin.validation[failure]}</p>}
       {children}

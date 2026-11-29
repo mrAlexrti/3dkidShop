@@ -7,6 +7,7 @@ import { ATTEMPT_FILTERS, type AttemptSearchParams } from "@/lib/payments/attemp
 import { getT, getLocale } from "@/lib/i18n-server";
 import { formatManagerDateTime } from "@/lib/date-time";
 import { phoneHref, emailHref } from "@/lib/admin/attempt-contacts";
+import { PaymentDateFilter } from "@/components/admin/payment-date-filter";
 
 export default async function PaymentAttemptsPage({ searchParams }: { searchParams: Promise<AttemptSearchParams> }) {
   await requireAdmin();
@@ -36,8 +37,8 @@ export default async function PaymentAttemptsPage({ searchParams }: { searchPara
         {ATTEMPT_FILTERS.map((value) => <option key={value} value={value}>{value === "all" ? t.all : t.states[value]}</option>)}
       </select></label>
       <label className="min-w-0 text-sm">{t.search}<input name="q" type="search" maxLength={100} defaultValue={filters.q} className={inputClass} /></label>
-      <label className="min-w-0 text-sm">{t.from}<input name="from" type="date" defaultValue={filters.from} className={inputClass} /></label>
-      <label className="min-w-0 text-sm">{t.to}<input name="to" type="date" defaultValue={filters.to} className={inputClass} /></label>
+      <PaymentDateFilter name="from" value={filters.from} className={inputClass} />
+      <PaymentDateFilter name="to" value={filters.to} className={inputClass} />
       <div className="flex flex-wrap items-center gap-3 sm:col-span-2 xl:col-span-4">
         <button type="submit" className="min-h-11 rounded-xl bg-pink-500 px-5 py-2 text-sm text-white hover:bg-pink-600">{t.apply}</button>
         <Link href="/admin/payment-attempts" className="inline-flex min-h-11 items-center rounded-xl px-3 text-sm text-pink-600">{t.reset}</Link>

@@ -21,6 +21,12 @@ export const translations = {
       addColor: "Додати колір", addSize: "Додати розмір", labelUa: "Назва українською", labelEn: "Назва англійською", noteUa: "Примітка українською", noteEn: "Примітка англійською",
       combinations: "Дозволені поєднання", addCombination: "Додати поєднання", available: "Доступний до замовлення", price: "Повна ціна, грн", retire: "Прибрати варіант", restore: "Відновити", retired: "Прибрано", remove: "Видалити незбережений рядок",
       choose: "Оберіть усі параметри", empty: "Без збережених доступних поєднань замовлення недоступне.", limits: "До 40 активних значень кожного типу та 200 поєднань. Відсутні пари не продаються. Зміни діють після збереження.",
+      availability: {
+        title: "Немає доступних комбінацій товару",
+        saved: "У збереженій конфігурації покупці не можуть додати товар до кошика. Перевірте комбінації та доступність матеріалів.",
+        draft: "У чернетці немає доступних комбінацій. Зміни вплинуть на магазин після збереження.",
+        restored: "У чернетці є доступна комбінація. Збережіть зміни, щоб застосувати їх у магазині.",
+      },
       immutable: "Для іншого поєднання приберіть цей рядок і додайте новий. ID зберігається під час редагування ціни та назви.",
       modeWarning: "Зміна параметрів прибере несумісні поєднання. Наявні товари в кошиках потребуватимуть перевірки. Продовжити?", cleared: "Попередній розмір несумісний із цим кольором. Оберіть розмір знову.",
       migrationError: "Не вдалося безпечно відновити попередній кошик. Вихідні дані збережено в браузері. Оновіть попередню вкладку або усуньте некоректні рядки там і повторіть відновлення.",
@@ -223,7 +229,7 @@ export const translations = {
       submitting:  "Оформлюємо...",
       feedback: { redirect: "Переходимо до оплати…", created: "Замовлення оформлено!", emailed: "Замовлення оформлено, підтвердження надіслано на email!", failed: "Не вдалося оформити замовлення. Спробуйте ще раз." },
       lookup: { unavailable: "Сервіс Нової Пошти тимчасово недоступний. Можна ввести дані вручну.", manualBranch: "Введіть відділення вручну", manualLocker: "Введіть поштомат вручну", branchSearch: "Адреса або номер відділення…", lockerSearch: "Адреса або номер поштомата…", retry: "Спробувати ще раз", more: "Показати більше", noCities: "Населених пунктів не знайдено.", noBranches: "Відділень не знайдено. Спробуйте іншу адресу або номер.", noLockers: "Поштоматів не знайдено. Спробуйте іншу адресу або номер.", limited: "Список неповний. Уточніть адресу або номер.", invalidSelection: "Виберіть пункт Нової Пошти повторно." },
-      validation: { name: "Введіть ім'я", surname: "Введіть прізвище", email: "Введіть коректний email", phone: "Введіть коректний номер телефону (10–15 цифр)", city: "Вкажіть місто", branch: "Оберіть відділення", locker: "Оберіть поштомат", address: "Введіть адресу доставки", invalid: "Перевірте дані замовлення" },
+      validation: { name: "Введіть ім'я", surname: "Введіть прізвище", email: "Введіть коректний email", phone: "Введіть коректний номер телефону (10–15 цифр)", city: "Вкажіть місто", branch: "Оберіть відділення", locker: "Оберіть поштомат", address: "Введіть адресу доставки", deliveryType: "Оберіть спосіб доставки.", paymentMethod: "Оберіть спосіб оплати.", invalid: "Перевірте дані замовлення" },
       pendingPaymentStatus: "Переглянути статус оплати",
       errors: { pendingPayment: "Попередня оплата ще обробляється. Перевірте її статус або спробуйте оформити замовлення трохи пізніше.", paymentVerification: "Зараз не вдалося перевірити попередню оплату. Кошик збережено. Спробуйте ще раз трохи пізніше.", paymentReview: "Попередня оплата потребує перевірки. Перегляньте її статус перед повторним замовленням тих самих товарів.", priceChanged: "Ціни змінилися. Перегляньте оновлений кошик перед повторним оформленням.", invalid: "Перевірте дані замовлення", empty: "Кошик порожній", products: "Некоректні товари в кошику", unavailable: "Деякі товари більше недоступні", quantity: "Некоректна кількість товарів", notFound: "Товар не знайдено", options: "Некоректні опції товару", chooseOptions: "Оберіть опції товару перед оформленням", payment: "Онлайн-оплата тимчасово недоступна. Оберіть інший спосіб оплати." },
     },
@@ -313,6 +319,12 @@ export const translations = {
     },
     // Адмінка
     admin: {
+      login: {
+        title: "Вхід в адмін-панель", username: "Логін адміністратора", password: "Пароль", usernameRequired: "Введіть логін адміністратора.",
+        testMode: "Увімкнено TEST_MODE", testDetail: "Режим розробки. Для входу потрібні логін і пароль адміністратора.",
+        credentials: "Перевірте логін і пароль.", session: "Браузер не зберіг сеанс. Дозвольте файли cookie та повторіть спробу.",
+        failed: "Не вдалося увійти. Спробуйте ще раз.",
+      },
       sizes: { title: "Розміри (необов'язково)", help: "Без розмірів продається товар за основною ціною. Для кожного розміру вкажіть повну ціну, а не доплату. Доступність товару до замовлення керується окремим перемикачем.", enabled: "Використовувати налаштовані розміри", labelUa: "Назва розміру UA", labelEn: "Назва розміру EN", price: "Повна ціна (грн)", noteUa: "Примітка UA", noteEn: "Примітка EN", add: "Додати розмір", remove: "Прибрати розмір", none: "Простий товар: розміри не потрібні.", legacyTitle: "Старі розміри потребують перегляду", legacyHelp: "Ці записи не мають явної ціни розміру й не активують вибір розміру. Звичайне збереження товару їх не змінює. Додавайте потрібні розміри свідомо; очищення старих записів виконується окремо після погодження.", legacyModifier: "стара доплата", disableHelp: "Збереження вимкнених розмірів прибере лише налаштовані розміри. Старі записи буде збережено." },
       nav: {
         dashboard:  "Дашборд",
@@ -325,6 +337,7 @@ export const translations = {
       paymentAttempts: {
         description: "Технічні спроби онлайн-оплати, які не прийняті як замовлення. Лише перегляд; жодних змін оплати чи відправлення.",
         timezone: "Дати, час і межі днів у Europe/Kyiv. Фільтр за створенням включає обидві вибрані дати.",
+        invalidDate: "Введіть коректну дату.",
         status: "Стан", all: "Усі стани", from: "Від дати", to: "До дати", search: "Ім’я, телефон, email, ID або платіжний ідентифікатор", apply: "Застосувати", reset: "Скинути", invalid: "Перевірте стан, пошуковий запит і діапазон дат.",
         phone: "Телефон", email: "Email", details: "Технічні деталі", diagnostic: "Діагностичний код",
         created: "Створено", attempt: "ID спроби", customer: "Клієнт", amount: "Сума", provider: "Провайдер", reference: "Платіжний ідентифікатор", invoice: "ID рахунку", expires: "Дійсний до", modified: "Оновлення провайдера", nextCheck: "Наступна перевірка", reason: "Причина / діагностика",
@@ -449,7 +462,9 @@ export const translations = {
         previewError: "Не вдалося завантажити прев'ю. Перевірте посилання.",
       },
       validation: {
-        tooLong: "Текст перевищує максимальну довжину, вказану під полем.",
+        tooLong: "Скоротіть введений текст.", tooShort: "Введіть більше символів.",
+        numberInvalid: "Введіть число.", numberRange: "Введіть число в допустимому діапазоні.",
+        numberStep: "Введіть число з допустимою точністю.", selectionRequired: "Оберіть один із варіантів.",
         stale: "Товар змінився в іншій вкладці. Введені дані збережено; скопіюйте їх і перезавантажте товар перед повторним збереженням.",
         nativeDisabled: "Редагування нових варіантів ще не дозволене в цьому середовищі. Активацію окремо погоджує власник після перевірки схеми та ізоляції.",
         optionDuplicate: "Активна назва цього кольору або розміру вже існує.", combinationDuplicate: "Таке поєднання вже є. Відновіть наявний рядок замість створення дубліката.", configurationLimit: "Перевищено ліміт: 40 активних значень кожного типу та 200 поєднань.",
@@ -518,6 +533,12 @@ export const translations = {
       addColor: "Add color", addSize: "Add size", labelUa: "Ukrainian label", labelEn: "English label", noteUa: "Ukrainian note", noteEn: "English note",
       combinations: "Allowed combinations", addCombination: "Add combination", available: "Available to order", price: "Full price, UAH", retire: "Retire variant", restore: "Restore", retired: "Retired", remove: "Remove unsaved row",
       choose: "Choose all options", empty: "Ordering is unavailable until available combinations are saved.", limits: "Up to 40 active values per dimension and 200 combinations. Missing pairs are not offered. Changes apply after Save.",
+      availability: {
+        title: "No available product combinations",
+        saved: "With the saved configuration, customers cannot add this product to their cart. Check the combinations and material availability.",
+        draft: "The draft has no available combinations. Storefront availability changes after you save.",
+        restored: "There is an available combination in the draft. Save to apply the changes to the storefront.",
+      },
       immutable: "For a different combination, retire this row and add a new one. Price and label edits preserve its ID.",
       modeWarning: "Changing dimensions retires incompatible combinations. Existing cart selections will need verification. Continue?", cleared: "The previous size is unavailable in this color. Choose a size again.",
       migrationError: "The previous cart could not be restored safely. Its original browser data is preserved. Refresh the old tab or correct its invalid lines there, then retry recovery.",
@@ -705,7 +726,7 @@ export const translations = {
       submitting: "Processing...",
       feedback: { redirect: "Taking you to payment…", created: "Order placed!", emailed: "Order placed and confirmation emailed!", failed: "Could not place your order. Please try again." },
       lookup: { unavailable: "Nova Poshta is temporarily unavailable. You can enter the details manually.", manualBranch: "Enter branch details manually", manualLocker: "Enter parcel locker details manually", branchSearch: "Branch address or number…", lockerSearch: "Parcel locker address or number…", retry: "Try again", more: "Show more", noCities: "No matching cities.", noBranches: "No matching branches. Try another address or number.", noLockers: "No matching parcel lockers. Try another address or number.", limited: "The list is incomplete. Refine the address or number.", invalidSelection: "Select your Nova Poshta pickup point again." },
-      validation: { name: "Enter your first name", surname: "Enter your last name", email: "Enter a valid email address", phone: "Enter a valid phone number (10–15 digits)", city: "Enter your city", branch: "Select a branch", locker: "Select a parcel locker", address: "Enter the delivery address", invalid: "Check your order details" },
+      validation: { name: "Enter your first name", surname: "Enter your last name", email: "Enter a valid email address", phone: "Enter a valid phone number (10–15 digits)", city: "Enter your city", branch: "Select a branch", locker: "Select a parcel locker", address: "Enter the delivery address", deliveryType: "Select a delivery method.", paymentMethod: "Select a payment method.", invalid: "Check your order details" },
       pendingPaymentStatus: "View payment status",
       errors: { pendingPayment: "Your earlier payment is still being processed. Check its status or try checkout again shortly.", paymentVerification: "We couldn't verify your earlier payment right now. Your cart is saved. Please try again shortly.", paymentReview: "An earlier payment needs review. Check its status before ordering the same items again.", priceChanged: "Prices changed. Review the updated cart before submitting again.", invalid: "Check your order details", empty: "Your cart is empty", products: "Invalid cart products", unavailable: "Some products are no longer available", quantity: "Invalid product quantity", notFound: "Product not found", options: "Invalid product options", chooseOptions: "Choose product options before checkout", payment: "Online payment is temporarily unavailable. Please choose another payment method." },
     },
@@ -791,6 +812,12 @@ export const translations = {
       retry:    "Try again",
     },
     admin: {
+      login: {
+        title: "Administrator sign-in", username: "Administrator username", password: "Password", usernameRequired: "Enter your administrator username.",
+        testMode: "TEST_MODE is enabled", testDetail: "Development mode. An administrator username and password are required.",
+        credentials: "Check your username and password.", session: "The browser did not save your session. Allow cookies and try again.",
+        failed: "Could not sign in. Try again.",
+      },
       sizes: { title: "Sizes (optional)", help: "With no sizes, the product sells at its base price. Enter the full selling price for each size, not a surcharge. Product orderability is controlled by a separate toggle.", enabled: "Use configured sizes", labelUa: "Size label UA", labelEn: "Size label EN", price: "Full price (UAH)", noteUa: "Note UA", noteEn: "Note EN", add: "Add size", remove: "Remove size", none: "Simple product: no sizes required.", legacyTitle: "Legacy sizes need review", legacyHelp: "These records have no explicit size price and do not activate size selection. Saving other product fields leaves them unchanged. Add wanted sizes deliberately; legacy cleanup is a separate approved step.", legacyModifier: "legacy surcharge", disableHelp: "Saving with sizes disabled removes only configured sizes. Legacy records are preserved." },
       nav: {
         dashboard:  "Dashboard",
@@ -803,6 +830,7 @@ export const translations = {
       paymentAttempts: {
         description: "Technical online payment attempts that have not been accepted as orders. Read-only; no payment or shipment operations.",
         timezone: "Dates, times and day boundaries use Europe/Kyiv. Creation date filters include both selected dates.",
+        invalidDate: "Enter a valid date.",
         status: "State", all: "All states", from: "From date", to: "Through date", search: "Name, phone, email, ID or payment reference", apply: "Apply", reset: "Reset", invalid: "Check the state, search query and date range.",
         phone: "Phone", email: "Email", details: "Technical details", diagnostic: "Diagnostic code",
         created: "Created", attempt: "Attempt ID", customer: "Customer", amount: "Amount", provider: "Provider", reference: "Payment reference", invoice: "Invoice ID", expires: "Expires", modified: "Provider updated", nextCheck: "Next reconciliation", reason: "Reason / diagnostics",
@@ -927,7 +955,9 @@ export const translations = {
         previewError: "Could not load the preview. Check the URL.",
       },
       validation: {
-        tooLong: "The text exceeds the maximum length shown below the field.",
+        tooLong: "Shorten the text in this field.", tooShort: "Enter more characters.",
+        numberInvalid: "Enter a number.", numberRange: "Enter a number within the allowed range.",
+        numberStep: "Enter a number with the allowed precision.", selectionRequired: "Choose an option.",
         stale: "This product changed in another tab. Your inputs are preserved; copy them and reload before saving again.",
         nativeDisabled: "Native variant writes are not enabled in this environment. The owner must separately approve activation after schema and isolation checks.",
         optionDuplicate: "An active value in this dimension already uses this label.", combinationDuplicate: "This combination already exists. Restore its existing row instead of creating a duplicate.", configurationLimit: "Limit exceeded: 40 active values per dimension and 200 combinations.",

@@ -25,7 +25,7 @@ import * as npShipment from "../src/lib/np-shipment";
 import * as seo from "../src/lib/seo-config";
 import * as confirmations from "../src/components/admin/confirm-button";
 import { ProductMaterials } from "../src/components/product/product-materials";
-import { initialConfigurationDraft } from "../src/components/admin/variant-editor";
+import { draftHasUsableCombination, initialConfigurationDraft } from "../src/components/admin/variant-editor";
 import { ProductSelectionProvider } from "../src/components/product/product-selection";
 
 export function sourceModule<T>(file: string, bindings: Record<string, unknown>): T {
@@ -66,7 +66,7 @@ export function sourceModule<T>(file: string, bindings: Record<string, unknown>)
     "@/lib/seo-config": seo,
     "@/lib/product-configuration-admin": configurationAdmin, "@/lib/cart-persistence": cartPersistence,
     "@/lib/variant-transaction": { lockProductConfiguration: async () => {}, flushVariantConstraints: async () => {} },
-    "./native-product-options": { NativeProductOptions: () => null }, "./variant-editor": { VariantEditor: () => null, initialConfigurationDraft },
+    "./native-product-options": { NativeProductOptions: () => null }, "./variant-editor": { VariantEditor: () => null, initialConfigurationDraft, draftHasUsableCombination },
     "@/components/product/product-selection": { ProductSelectionProvider },
   };
   const requireBound = (name: string) => {

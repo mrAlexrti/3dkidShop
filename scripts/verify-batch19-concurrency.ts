@@ -17,6 +17,7 @@ import type * as auth from "../src/lib/customer/auth";
 import type * as favorites from "../src/lib/customer/favorites";
 import * as sessions from "../src/lib/customer/session";
 import * as security from "../src/lib/customer/security";
+import * as formValidation from "../src/lib/customer/form-validation";
 import * as password from "../src/lib/customer/password";
 import * as emailTemplate from "../src/lib/customer/email-template";
 import * as challenges from "../src/lib/customer/challenges";
@@ -37,12 +38,12 @@ const withSession = { ...sessions, customerSession: async () => request.getStore
 const customerSecurity = sourceModule<typeof security>("src/lib/customer/security.ts", {
   "node:crypto": crypto, "node:net": net, "next/headers": { headers: async () => new Headers({
     origin: security.customerOrigin(), host: new URL(security.customerOrigin()).host,
-  }) }, "@prisma/client": { Prisma }, bcryptjs: bcrypt, zod, "@/lib/prisma": { prisma }, "@/lib/server-env": serverEnv, "./password": password,
+  }) }, "@prisma/client": { Prisma }, bcryptjs: bcrypt, zod, "@/lib/prisma": { prisma }, "@/lib/server-env": serverEnv, "./password": password, "./form-validation": formValidation,
 });
 const unexpected = () => { throw new Error("Unexpected network or Next request operation in concurrency fixture"); };
 const bindings = { zod, "@prisma/client": { Prisma }, "@/lib/prisma": { prisma }, "./security": customerSecurity, "./session": withSession };
 const actionBindings = {
-  ...bindings, "./password": password, "./email-template": emailTemplate, "@auth/core/errors": authErrors, "next/navigation": { redirect: unexpected },
+  ...bindings, "./form-validation": formValidation, "./email-template": emailTemplate, "@auth/core/errors": authErrors, "next/navigation": { redirect: unexpected },
   "next/server": { after: unexpected }, "@/lib/i18n-server": { getLocale: unexpected },
   "@/lib/notifications/email": { isEmailConfigured: unexpected }, "./pages": { customerVisibleOrder },
   "./auth": { customerSignInUrl: unexpected }, "./challenges": challenges,
@@ -70,7 +71,7 @@ async function verifySecureCredentials(email: string, passwordValue: string, id:
   };
   const shared = { "@prisma/client": { Prisma }, "@/lib/prisma": { prisma }, "next/headers": nextHeaders };
   const secure = sourceModule<typeof security>("src/lib/customer/security.ts", {
-    ...shared, "node:crypto": crypto, "node:net": net, bcryptjs: bcrypt, zod, "@/lib/server-env": env, "./password": password,
+    ...shared, "node:crypto": crypto, "node:net": net, bcryptjs: bcrypt, zod, "@/lib/server-env": env, "./password": password, "./form-validation": formValidation,
   });
   const session = sourceModule<typeof sessions>("src/lib/customer/session.ts", {
     ...shared, "@auth/core/jwt": authJwt, "./security": secure,
@@ -117,9 +118,9 @@ async function verify() {
     data.set("confirmPassword", confirm);
     return confirmAccountEmail("register", null, data);
   };
-  assert.equal(await register(testPassword, testPassword.trim()), "passwordMismatch");
-  assert.equal(await register("🙂".repeat(19), "🙂".repeat(19)), "passwordLengthLimit");
-  assert.equal(await register("short", "short"), "passwordRequirements");
+  assert.deepEqual(await register(testPassword, testPassword.trim()), { fields: { confirmPassword: "passwordMismatch" } });
+  assert.deepEqual(await register("🙂".repeat(19), "🙂".repeat(19)), { fields: { password: "passwordLengthLimit" } });
+  assert.deepEqual(await register("short", "short"), { fields: { password: "passwordRequirements" } });
   assert.equal(await owner.user.count({ where: { email: newEmail } }), 0);
   assert.equal(await prisma.customerChallenge.count({ where: { tokenHash: security.tokenHash(registration) } }), 1);
   assert.deepEqual((await Promise.all([register(testPassword, testPassword), register(testPassword, testPassword)])).sort(), ["invalid", "ok"]);
@@ -142,13 +143,18 @@ async function verify() {
   const profile = new FormData();
   for (const [key, value] of Object.entries({ firstName: "Scoped", lastName: "Profile", phone: "0500000903", userId: b.id,
     role: "ADMIN", email: b.email, emailVerified: "2026-01-01", passwordHash: "untrusted" })) profile.set(key, value);
-  assert.equal(await request.run(null, () => updateProfile(null, profile)), "invalid");
+  assert.equal(await request.run(null, () => updateProfile(null, profile)), "unavailable");
   assert.equal(await request.run(first, () => updateProfile(null, profile)), "ok");
   const updated = await owner.user.findUniqueOrThrow({ where: { id: a.id } });
   assert.equal(updated.firstName, "Scoped");
   assert.equal(updated.role, "CUSTOMER");
   assert.equal(updated.email, a.email);
   assert.equal(updated.passwordHash, null);
+  profile.set("phone", "invalid-number");
+  profile.set("firstName", "x".repeat(101));
+  assert.deepEqual(await request.run(first, () => updateProfile(null, profile)), { fields: { firstName: "tooLong", phone: "phoneInvalid" } });
+  assert.deepEqual(await owner.user.findUniqueOrThrow({ where: { id: a.id }, select: { phone: true, firstName: true } }), { phone: "0500000903", firstName: "Scoped" });
+  console.log("PASS profile action rejects malformed direct input and leaves saved name and phone unchanged");
   assert.deepEqual(await owner.user.findUniqueOrThrow({ where: { id: b.id } }), b);
   const order = await owner.order.create({ data: { number: "903", checkoutAcceptance: "ACCEPTED", acceptedAt: new Date(),
     customerName: "Guest claimant", customerEmail: a.email, customerPhone: "0500000903", shippingAddress: "Synthetic",

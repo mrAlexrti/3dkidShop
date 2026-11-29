@@ -1,6 +1,6 @@
 # Pre-launch fixes — confirmed collections and Telegram comments
 
-**Local release candidate · no Production deployment**
+**Production deployed · REV-01 operator acceptance passed**
 
 Application baseline `b63fdf260420c08f71d195bded79dcbf9f3a65e1`. [BUG-04B Vercel deployment](https://vercel.com/3dkid-shop/3dkid-shop-y8ut/iQuATMek6dV9sZP1ut6HopJZygt5)
 
@@ -38,3 +38,25 @@ Administrator Telegram remains Ukrainian for both checkout paths. English format
 TypeScript passed. Focused QA-AUTO-01 run `212318b8-5829-4a7f-9f83-d0d7efcd4476` passed REV-01 with Edge and disposable loopback PostgreSQL under the guarded harness. The dashboard matched each of the 13 expected contributions. The report's historical external locker failure entry predates the operator's BUG-04 acceptance. The source QA register now reflects that acceptance. The separate mocked checkout acceptance suite passed with the comment assertions for COD, paid online outbox delivery, retries, ambiguous outcomes, empty and long comments, and literal markup. No real Telegram messages were sent.
 
 No schema migration, historical order changes, new configuration, infrastructure change or dependency update is required. Compare the admin card with a known unpaid cancellation and a captured cancellation before and after a verified full refund if separately authorized. During authorized Final QA, verify one COD and one paid-online Telegram message with multiline comments, and check one empty comment. Keep manual Production pagination, real TTN creation, COD shipment acceptance, live tracking, Monobank payment, refund and settlement as separate gates.
+
+## Production release evidence
+
+- Previous GitHub Production ref and latest successful Vercel Production deployment SHA were both `b63fdf260420c08f71d195bded79dcbf9f3a65e1`. Vercel reported the baseline through GitHub Production deployment `8149613534`. The candidate worktree was clean at `f074c73c405c757b47dc9e7fe771f871f1553b0c`. Ancestry and whitespace checks passed. The baseline-to-candidate diff contained only the approved dashboard, collection selector, shared Telegram formatter, translations, QA scripts and documentation. The local Production ref at `76621cf01ebe482bfee9a80aaed4a4b5b9dfed22` was also an ancestor of the baseline.
+- The Production branch fast-forwarded to the approved candidate. The single normal push updated only `redesign-3dkid-v2`, and `git ls-remote` independently confirmed `f074c73c405c757b47dc9e7fe771f871f1553b0c` afterward.
+- The existing Vercel Git pipeline completed the Production deployment at **19:11:18 UTC on November 29, 2026**. Vercel deployment ID `dpl_JAQFPD78LxdqrAik7BNCRfPzqqQV` corresponds to the exact candidate SHA. The Vercel commit status and GitHub Production deployment `8149983657` both reported success. [Vercel deployment record](https://vercel.com/3dkid-shop/3dkid-shop-y8ut/JAQFPD78LxdqrAik7BNCRfPzqqQV) · [Deployment URL](https://3dkid-shop-y8ut-mo4bifgni-3dkid-shop.vercel.app)
+- Public read-only HTTP smoke passed on `/` and `/catalog` in Ukrainian and English. All four requests returned HTTP 200, the expected HTML language tag and localized page headings. Each catalog response contained seven distinct product links. No server error markers or authentication challenges appeared in those responses. The public homepage referenced the new `4658-0037a4b97d3698e5.js` chunk, which served the candidate's collection labels and Telegram comment copy. This corroborated the Vercel deployment record for the public domain. These checks covered server responses and public assets. The operator subsequently verified the authenticated dashboard. [Public storefront](https://www.3dkid.shop)
+- The source labels **Підтверджені надходження** and **Confirmed collections** communicate the metric. The Ukrainian caption's **архівні** may suggest archived orders, whereas **legacy** refers to eligible historical records. Both captions could communicate more explicitly that an order under partial or inconsistent refund review contributes zero when the remaining collection cannot be verified. The 13-order fixture remains ₴1,807.33 under the previous rule and ₴400.00 with the corrected rule. Treat the tile as an operational indicator of verified collections. Accounting revenue, net profit and financial reconciliation require separate evidence.
+- The release made no infrastructure, credential or schedule changes. Vercel requests ran in `fra1`. Neon Frankfurt, the existing `DATABASE_URL`, the restricted application role, the Cloudflare recovery Worker, the `*/20 * * * *` payment cron and inactive Nova Poshta synchronization were preserved. No migration, new secret, environment variable or plan change was applied. The release verification used no direct Production PostgreSQL connection and performed no order, payment, refund, shipment or notification operation. Existing outbox payloads were preserved and no historical notifications were regenerated.
+
+### REV-01 Production operator acceptance
+
+**PASSED.** The operator confirmed eight products, five categories, two orders and **UAH 0** in Confirmed collections. Both historical cancelled unpaid orders remain visible at **UAH 275** each. The previous calculation would have displayed **UAH 550**. The corrected localized label appeared.
+
+### Outstanding operator acceptance
+
+- Actual COD and paid-online Telegram comments, including a multiline comment and an empty comment during separately authorized Final QA.
+- BUG-04 manual Production pagination, real Nova Poshta TTN creation, COD shipment acceptance and live tracking.
+- Actual Monobank payment, refund and settlement acceptance.
+- Notification durability gaps, compatibility of the ten-minute overdue payment threshold with the twenty-minute polling schedule, and commercial hosting eligibility.
+
+The deployment evidence was first recorded in the detached `coverage/prelaunch-revenue-telegram/release-evidence` worktree. This copy adds the operator's REV-01 acceptance.

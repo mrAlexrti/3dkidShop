@@ -217,6 +217,18 @@ try {
     REVOKE ALL ON SCHEMA ops02_guard FROM PUBLIC;
     GRANT USAGE ON SCHEMA ops02_guard TO app_3dkid;
     GRANT SELECT ON ops02_guard.identity TO app_3dkid;`]);
+  if (qaCases.includes("CAT-03")) {
+    // Match the catalog grants in development/baseline-pre-cart.sql for this
+    // guarded disposable database. The older account fixture grants only name updates.
+    await sql(["-c", `DO $$ BEGIN
+      IF current_database() !~ '^batch18_review_[a-f0-9]{32}$' OR current_user <> 'batch18a_qa'
+        OR inet_server_addr() IS DISTINCT FROM '127.0.0.1'::inet
+        OR (SELECT value FROM ops02_guard.identity WHERE singleton) IS DISTINCT FROM '${localMarker}'
+      THEN RAISE EXCEPTION 'CATALOG_QA_LOCAL_ONLY'; END IF;
+    END $$;
+    GRANT INSERT, UPDATE, DELETE ON public."Product", public."ProductImage", public."ProductOption",
+      public."ProductOptionValue", public."ProductVariant", public."ProductVariantSelection" TO app_3dkid;`]);
+  }
   const runtime = `postgresql://app_3dkid@127.0.0.1:${port}/${database}?schema=public&connection_limit=6`;
   env.DATABASE_URL = runtime;
   env.BATCH19_OWNER_DATABASE_URL = ownerUrl;
