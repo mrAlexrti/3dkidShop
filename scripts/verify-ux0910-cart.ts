@@ -231,7 +231,7 @@ async function run() {
     "@/lib/payments/mono": provider, "@/lib/payments/transitions": transitions,
   });
   const details = { customerName: "Cart", customerSurname: "Fixture", customerPhone: "0501112222", deliveryType: "np_warehouse",
-    npCityName: "Local city", npWarehouseRef: "fixture", npWarehouseAddress: "Fixture", paymentMethod: "cash_on_delivery" };
+    npCityName: "Local city", npWarehouseRef: "manual", npWarehouseAddress: "Fixture", paymentMethod: "cash_on_delivery" };
   const submit = (items: CartItem[], revision: number, method = "cash_on_delivery", key = randomUUID(), locale: Locale = "en") =>
     createOrder({ ...details, paymentMethod: method }, items, locale, key, undefined, true, { scope, revision });
   const current = async (method = "cash_on_delivery", key = randomUUID(), locale: Locale = "en") => {

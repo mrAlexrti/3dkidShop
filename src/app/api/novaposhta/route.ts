@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
+import { createHash } from "node:crypto";
+import { readServerEnv } from "@/lib/server-env";
+import { issueWarehouseSelection } from "@/lib/np-selection";
+import { filterWarehousesByDelivery, isProviderRef, NP_LOCKER_TYPE, NP_POSTAL_BRANCH_TYPE, NP_WAREHOUSE_TYPE, warehouseLabel, type NPWarehouse } from "@/lib/np-warehouse-types";
 
 const NOVA_POSHTA_API_URL = "https://api.novaposhta.ua/v2.0/json/";
-const NP_WAREHOUSE_TYPE = "9a68df70-0267-42a8-bb5c-37f427e36ee4";
-const NP_LOCKER_TYPE = "841339c7-591a-42e2-8233-7a0a00f0ed6f";
-const ALLOWED_WAREHOUSE_TYPES = new Set([NP_WAREHOUSE_TYPE, NP_LOCKER_TYPE]);
+const ALLOWED_WAREHOUSE_TYPES = new Set([NP_WAREHOUSE_TYPE, NP_POSTAL_BRANCH_TYPE, NP_LOCKER_TYPE]);
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 60;
 
@@ -45,6 +47,10 @@ function isRateLimited(req: Request) {
   const current = rateLimitStore.get(key);
 
   if (!current || current.resetAt <= now) {
+    if (rateLimitStore.size >= 5000) {
+      for (const [entry, limit] of rateLimitStore) if (limit.resetAt <= now) rateLimitStore.delete(entry);
+      if (rateLimitStore.size >= 5000) return true;
+    }
     rateLimitStore.set(key, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
     return false;
   }
@@ -57,7 +63,7 @@ function makeSearchSettlementsRequest(body: NovaPoshtaRequestBody) {
   const source = getMethodProperties(body);
   const cityName = readString(source.CityName);
 
-  if (cityName.length < 2) {
+  if (cityName.length < 2 || cityName.length > 100) {
     return { error: "CityName must contain at least 2 characters." };
   }
 
@@ -76,7 +82,7 @@ function makeWarehousesRequest(body: NovaPoshtaRequestBody) {
   const typeOfWarehouseRef = readString(source.TypeOfWarehouseRef);
   const findByString = readString(source.FindByString);
 
-  if (!cityRef) {
+  if (!isProviderRef(cityRef) || findByString.length > 120) {
     return { error: "CityRef is required for warehouse search." };
   }
 
@@ -131,12 +137,48 @@ function makeAllowedRequest(body: NovaPoshtaRequestBody, apiKey: string) {
   return { error: "Unsupported Nova Poshta method." };
 }
 
+function directoryResult(body: NovaPoshtaRequestBody, rows: unknown[]) {
+  if (body.calledMethod === "searchSettlements") {
+    const data = rows.map(group => {
+      if (!group || !Array.isArray((group as { Addresses?: unknown }).Addresses)) throw new Error("NP_CITY_RESPONSE");
+      const addresses = (group as { Addresses: { DeliveryCity?: string; Present?: string }[] }).Addresses;
+      return { Addresses: addresses.filter(row => isProviderRef(row?.DeliveryCity) && typeof row.Present === "string" && row.Present.trim())
+        .map(({ DeliveryCity, Present }) => ({ DeliveryCity, Present })) };
+    });
+    return { data };
+  }
+  const source = getMethodProperties(body);
+  const city = readString(source.CityRef);
+  const requestedType = readString(source.TypeOfWarehouseRef);
+  const page = readPositiveInt(source.Page, 1, 100);
+  const warehouses = rows.map(raw => {
+    const row = raw as NPWarehouse | null;
+    if (!row || !isProviderRef(row.Ref) || !isProviderRef(row.CityRef) ||
+        typeof row.Description !== "string" || !row.Description.trim() ||
+        !isProviderRef(row.TypeOfWarehouse || row.TypeOfWarehouseRef)) {
+      throw new Error("NP_WAREHOUSE_RESPONSE");
+    }
+    return row;
+  });
+  const cityWarehouses = warehouses.filter(row => row.CityRef!.toLowerCase() === city.toLowerCase() &&
+    (!requestedType || (row.TypeOfWarehouse || row.TypeOfWarehouseRef) === requestedType));
+  const data = (["np_warehouse", "np_parcel_locker"] as const).flatMap(delivery =>
+    filterWarehousesByDelivery(cityWarehouses, delivery).map(row => {
+      const option = { Ref: row.Ref, Description: row.Description,
+        Number: typeof row.Number === "string" || typeof row.Number === "number" ? String(row.Number) : undefined,
+        TypeOfWarehouse: row.TypeOfWarehouse || row.TypeOfWarehouseRef };
+      return { ...option, selection: issueWarehouseSelection(city, row.Ref, delivery, warehouseLabel(option)) };
+    }));
+  const pageKey = createHash("sha256").update(warehouses.map(row => row.Ref).sort().join(",")).digest("hex");
+  return { data, pageKey, hasMore: rows.length > 0 && page < 100, limited: rows.length > 0 && page === 100 };
+}
+
 export async function POST(req: Request) {
   if (isRateLimited(req)) {
     return NextResponse.json({ success: false, error: "Too many Nova Poshta requests." }, { status: 429 });
   }
 
-  const apiKey = process.env.NP_API_KEY;
+  const apiKey = readServerEnv("NP_API_KEY");
   if (!apiKey) {
     return NextResponse.json(
       { success: false, error: "NP_API_KEY is not configured on the server." },
@@ -147,6 +189,7 @@ export async function POST(req: Request) {
   let body: NovaPoshtaRequestBody;
   try {
     body = await req.json();
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("NP_REQUEST");
   } catch {
     return NextResponse.json({ success: false, error: "Invalid JSON request body." }, { status: 400 });
   }
@@ -162,27 +205,17 @@ export async function POST(req: Request) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(allowedRequest.request),
       cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(6000),
     });
     const data = await response.json();
 
-    if (!response.ok || data.success === false) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: data.errors?.[0] || "Nova Poshta API request failed.",
-          errors: data.errors || [],
-        },
-        { status: response.ok ? 502 : response.status },
-      );
+    if (!response.ok || data?.success !== true || !Array.isArray(data.data)) {
+      return NextResponse.json({ success: false, error: "NP_PROVIDER_FAILURE" }, { status: response.status === 429 ? 429 : 502 });
     }
-
-    return NextResponse.json({
-      success: true,
-      data: data.data || [],
-      warnings: data.warnings || [],
-      info: data.info || [],
-    });
-  } catch {
-    return NextResponse.json({ success: false, error: "Nova Poshta API is unavailable." }, { status: 502 });
+    return NextResponse.json({ success: true, ...directoryResult(body, data.data) });
+  } catch (error) {
+    const timeout = error instanceof Error && error.name === "TimeoutError";
+    return NextResponse.json({ success: false, error: timeout ? "NP_TIMEOUT" : "NP_PROVIDER_FAILURE" }, { status: timeout ? 504 : 502 });
   }
 }

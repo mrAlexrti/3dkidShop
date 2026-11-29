@@ -1,12 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { filterWarehousesByDelivery, type NPCity, type NPWarehouse } from "@/lib/np-warehouse-types";
+import { filterWarehousesByDelivery, NP_LOCKER_TYPE, type NPCity, type NPWarehouse } from "@/lib/np-warehouse-types";
 
-function useLookup<T>(delay: number) {
+type LookupBody = { modelName: string; calledMethod: string; methodProperties: Record<string, unknown> };
+
+function useLookup<T extends { Ref: string }>(delay: number) {
   const [items, setItems] = useState<T[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [limited, setLimited] = useState(false);
+  const pages = useRef(new Set<string>());
+  const next = useRef<(() => void) | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const controller = useRef<AbortController>();
   const generation = useRef(0);
@@ -16,34 +22,52 @@ function useLookup<T>(delay: number) {
     controller.current?.abort();
   }, []);
   const clear = useCallback(() => {
-    cancel(); setItems([]); setLoading(false); setError(false);
+    cancel(); setItems([]); setLoading(false); setError(false); setHasMore(false); setLimited(false);
+    pages.current.clear(); next.current = null;
   }, [cancel]);
   useEffect(() => cancel, [cancel]);
 
-  const search = useCallback((body: object | null, map: (data: unknown[]) => T[]) => {
+  const search = useCallback((body: LookupBody | null, map: (data: unknown[]) => T[]) => {
     clear();
     if (!body) return;
-    setLoading(true);
     const requestGeneration = generation.current;
-    timer.current = setTimeout(async () => {
+    async function load(page: number) {
+      if (requestGeneration !== generation.current || !body) return;
+      next.current = null;
+      setLoading(true); setError(false);
       const request = new AbortController();
       controller.current = request;
       try {
         const response = await fetch("/api/novaposhta", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body), signal: request.signal,
+          body: JSON.stringify({ ...body, methodProperties: { ...body.methodProperties, Page: page } }), signal: request.signal,
         });
         const data = await response.json();
         if (!response.ok || !data.success || !Array.isArray(data.data)) throw new Error("NP_LOOKUP_FAILED");
-        if (!request.signal.aborted && requestGeneration === generation.current) setItems(map(data.data));
+        if (request.signal.aborted || requestGeneration !== generation.current) return;
+        if (data.pageKey && pages.current.has(data.pageKey) && (data.hasMore || data.limited)) {
+          setHasMore(false); setLimited(true);
+          return;
+        }
+        if (data.pageKey) pages.current.add(data.pageKey);
+        const mapped = map(data.data);
+        setItems(previous => Array.from(new Map([...previous, ...mapped].map(item => [item.Ref, item])).values()));
+        setHasMore(data.hasMore === true);
+        setLimited(data.limited === true);
+        if (data.hasMore) next.current = () => void load(page + 1);
       } catch {
-        if (!request.signal.aborted && requestGeneration === generation.current) setError(true);
+        if (!request.signal.aborted && requestGeneration === generation.current) {
+          setError(true);
+          if (page > 1) next.current = () => void load(page);
+        }
       } finally {
         if (!request.signal.aborted && requestGeneration === generation.current) setLoading(false);
       }
-    }, delay);
+    }
+    setLoading(true);
+    timer.current = setTimeout(() => void load(1), delay);
   }, [clear, delay]);
-  return { items, loading, error, search, clear };
+  return { items, loading, error, hasMore, limited, more: () => next.current?.(), search, clear };
 }
 
 export function useCitySearch() {
@@ -54,7 +78,7 @@ export function useCitySearch() {
       modelName: "Address", calledMethod: "searchSettlements",
       methodProperties: { CityName: query, Limit: 12, Page: 1 },
     }, (data) => {
-      const addresses = (data[0] as { Addresses?: { DeliveryCity: string; Present: string }[] })?.Addresses ?? [];
+      const addresses = (data as { Addresses: { DeliveryCity: string; Present: string }[] }[]).flatMap(group => group.Addresses);
       return addresses.map((address) => ({ Ref: address.DeliveryCity, Description: address.Present }));
     });
   } };
@@ -66,7 +90,8 @@ export function useWarehouses() {
     const query = value.trim();
     lookup.search(!cityRef || query.length < 1 ? null : {
       modelName: "Address", calledMethod: "getWarehouses",
-      methodProperties: { CityRef: cityRef, FindByString: query, Limit: 50, Page: 1 },
+      methodProperties: { CityRef: cityRef, FindByString: query, Limit: 50, Page: 1,
+        ...(deliveryType === "np_parcel_locker" ? { TypeOfWarehouseRef: NP_LOCKER_TYPE } : {}) },
     }, (data) => filterWarehousesByDelivery(data as NPWarehouse[], deliveryType));
   } };
 }

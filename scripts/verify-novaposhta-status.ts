@@ -19,11 +19,12 @@ const notifications = { emitOrderEvents: async (before: Order, after: Order) => 
 
 const fixture = () => ({
   id: "isolated-np", number: "3DK-isolated-np", status: "SHIPPED", paidAt: null, paymentMethod: "cash_on_delivery",
-  novaPoshtaTtn: "00000000000000", novaPoshtaDeliveredAt: null, total: 199, items: [],
+  novaPoshtaTtn: "00000000000000", novaPoshtaDeliveredAt: null, novaPoshtaStatus: null, novaPoshtaStatusCode: null, novaPoshtaCodStatus: null, novaPoshtaCodStatusCode: null,
+  novaPoshtaCodAmount: null, total: 199, items: [],
 } as unknown as Order);
 const statusFixture = (): NovaPoshtaDocumentStatus => ({
   ttn: "00000000000000", status: "", statusCode: "", deliveredAt: null,
-  codStatus: "", codStatusCode: "", codAmount: null, codStatusReliable: true,
+  codStatus: "", codStatusCode: "", codAmount: 199, codStatusReliable: true,
 });
 let order = fixture();
 let providerStatus = statusFixture();
@@ -71,18 +72,21 @@ async function verifyProviderNormalization() {
       assert.equal(payload.apiKey, "isolated-not-live");
       assert.equal(payload.modelName, "TrackingDocument");
       assert.equal(payload.calledMethod, "getStatusDocuments", "Shipment creation is never allowed.");
-      assert.deepEqual(payload.methodProperties.Documents, [{ DocumentNumber: "00000000000000" }]);
+      assert.deepEqual(payload.methodProperties.Documents.map((item: { DocumentNumber: string }) => item.DocumentNumber), numbers);
       return Response.json({ success: true, data: [
         { Number: "00000000000000", StatusCode: "9", Status: "Отримано", DateScan: "02.01.2026 12:34:56", RedeliveryStatus: "paid", RedeliveryStatusCode: "unmapped-code", RedeliverySum: "199,00" },
-        { StatusCode: "unmapped-code", Status: "not delivered", DateScan: "02.01.2026", RedeliveryStatus: "not paid" },
-        { ActualDeliveryDate: "03.01.2026", Redelivery: "1" },
-        { RedeliveryNum: "isolated-redelivery" },
-        { RedeliveryPaymentCardDescription: "paid" },
+        { Number: numbers[1], StatusCode: "unmapped-code", Status: "not delivered", DateScan: "02.01.2026", RedeliveryStatus: "not paid" },
+        { Number: numbers[2], ActualDeliveryDate: "03.01.2026", Redelivery: "1" },
+        { Number: numbers[3], RedeliveryNum: "isolated-redelivery" },
+        { Number: numbers[4], RedeliveryPaymentCardDescription: "paid" },
+        { StatusCode: "9" }, { Number: numbers[5], StatusCode: "9" }, { Number: numbers[5], StatusCode: "8" },
       ] });
     };
     const provider = sourceModule<typeof import("../src/lib/novaposhta")>("src/lib/novaposhta.ts", { "@/lib/payments/payment-method": methods });
-    const result = await provider.getNovaPoshtaDocumentStatuses(["00000000000000"]);
+    const numbers = Array.from({ length: 6 }, (_, index) => String(index).padStart(14, "0"));
+    const result = await provider.getNovaPoshtaDocumentStatuses(numbers);
     assert.ok(result.success);
+    assert.equal(result.statuses.length, 5, "Missing and duplicate TTNs are not associated by position.");
     const [delivered, negative, redelivery, redeliveryNumber, cardDescription] = result.statuses;
     assert.equal(delivered.statusCode, "9");
     assert.equal(delivered.status, "Отримано");
@@ -116,6 +120,7 @@ async function verifyProviderNormalization() {
 }
 
 async function verify() {
+  assert.equal((await cron.GET(new Request("http://localhost/api/cron/novaposhta"))).status, 401);
   const failures: string[] = [];
   // Text samples exercise legacy semantics; they are not claims about live NP payloads.
   const cases: Array<[string, Partial<NovaPoshtaDocumentStatus>, Order["status"], Partial<Order>?]> = [
@@ -178,8 +183,8 @@ async function verify() {
       assert.equal(writes, 1);
       assert.equal(order.novaPoshtaStatus, status.status || null);
       assert.equal(order.novaPoshtaStatusCode, status.statusCode || null);
-      assert.equal(order.novaPoshtaCodStatus, status.codStatus || null);
-      assert.equal(order.novaPoshtaCodStatusCode, status.codStatusCode || null);
+      assert.equal(order.novaPoshtaCodStatus, initial?.paidAt ? null : status.codStatus || null);
+      assert.equal(order.novaPoshtaCodStatusCode, initial?.paidAt ? null : status.codStatusCode || null);
       assert.equal(order.novaPoshtaDeliveredAt, providerStatus.deliveredAt ?? initial?.novaPoshtaDeliveredAt ?? null);
       const paidAt = order.paidAt;
       const firstNotifications = telegramMessages;
@@ -195,6 +200,10 @@ async function verify() {
     }
   }
   assert.deepEqual(failures, [], "Classification regression failures");
+  order = { ...fixture(), novaPoshtaDeliveredAt: new Date("2026-01-02T00:00:00Z"), novaPoshtaStatusCode: "9" };
+  providerStatus = { ...statusFixture(), statusCode: "8" };
+  await sync();
+  assert.equal(order.novaPoshtaStatusCode, "9", "Older non-delivery status cannot erase confirmed delivery.");
   await verifyProviderNormalization();
   assert.equal(externalCalls, 0);
   console.log(`PASS ${cases.length} Nova Poshta cases. Zero real DB/provider/email/Telegram calls.`);

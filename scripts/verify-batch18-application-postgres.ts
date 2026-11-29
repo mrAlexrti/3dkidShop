@@ -98,7 +98,7 @@ export async function verifyApplication(db: PrismaClient, verifyFilaments = fals
       "@/lib/payments/transitions":{acceptPaymentInvoice:async(ref:string,id:string,expiry:Date,pageUrl:string)=>({order:await db.order.update({where:{paymentReference:ref},data:{paymentInvoiceId:id,paymentExpiresAt:expiry,paymentPageUrl:pageUrl}})})},
       "@/lib/payments/initialization":{recoverUnacceptedInvoice:noEffect},
     });
-    const data={customerName:"Synthetic",customerSurname:"Fixture",customerEmail:"qa@example.invalid",customerPhone:"+380000000000",deliveryType:"np_warehouse",npCityName:"Local city",npWarehouseRef:"fixture",npWarehouseAddress:"Local fixture",paymentMethod:"card_online"};
+    const data={customerName:"Synthetic",customerSurname:"Fixture",customerEmail:"qa@example.invalid",customerPhone:"+380000000000",deliveryType:"np_warehouse",npCityName:"Local city",npWarehouseRef:"manual",npWarehouseAddress:"Local fixture",paymentMethod:"card_online"};
     // Reload current price; fake client amount must never win.
     const currentRow=configuration.productConfiguration(saved).combinations.find((v)=>v.id===row.id)!;line.price=Number(currentRow.price);
     const wrong=await checkoutAction.createOrder(data,[{...line,price:0.01}],"en",randomUUID(),undefined,true);assert.equal(wrong.success,false);assert.equal(invoiceCount,0);

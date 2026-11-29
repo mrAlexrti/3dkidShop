@@ -19,6 +19,10 @@ import * as variantHistory from "../src/lib/admin-variant-history";
 import * as money from "../src/lib/payments/money";
 import * as rollout from "../src/lib/variant-rollout";
 import * as materials from "../src/lib/product-materials";
+import * as npSelection from "../src/lib/np-selection";
+import * as npWarehouseTypes from "../src/lib/np-warehouse-types";
+import * as npShipment from "../src/lib/np-shipment";
+import * as seo from "../src/lib/seo-config";
 import * as confirmations from "../src/components/admin/confirm-button";
 import { ProductMaterials } from "../src/components/product/product-materials";
 import { initialConfigurationDraft } from "../src/components/admin/variant-editor";
@@ -56,6 +60,10 @@ export function sourceModule<T>(file: string, bindings: Record<string, unknown>)
     "@/lib/admin-variant-history": variantHistory,
     "@/lib/payments/money": money,
     "@/lib/variant-rollout": rollout,
+    "@/lib/np-selection": npSelection,
+    "@/lib/np-warehouse-types": npWarehouseTypes,
+    "@/lib/np-shipment": npShipment,
+    "@/lib/seo-config": seo,
     "@/lib/product-configuration-admin": configurationAdmin, "@/lib/cart-persistence": cartPersistence,
     "@/lib/variant-transaction": { lockProductConfiguration: async () => {}, flushVariantConstraints: async () => {} },
     "./native-product-options": { NativeProductOptions: () => null }, "./variant-editor": { VariantEditor: () => null, initialConfigurationDraft },

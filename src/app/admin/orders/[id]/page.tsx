@@ -4,6 +4,8 @@ import Link from "next/link";
 import { requireAdmin } from "@/lib/actions/require-admin";
 import { notFound } from "next/navigation";
 import { CreateTtnButton } from "@/components/admin/create-ttn-button";
+import { NP_WAYBILL_REVIEW } from "@/lib/np-shipment";
+import { isProviderRef } from "@/lib/np-warehouse-types";
 import { OrderStatusSelect } from "@/components/admin/order-status-select";
 import { TakeOrderIntoWorkButton } from "@/components/admin/take-order-into-work-button";
 import { prisma } from "@/lib/prisma";
@@ -41,7 +43,11 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
   if (!order || !isOperationalOrder(order)) notFound();
 
   const hasNovaPoshtaDelivery = order.deliveryMethod?.startsWith("np_") ?? false;
-  const canCreateTtn = hasNovaPoshtaDelivery && !order.novaPoshtaTtn;
+  const needsWaybillReview = order.novaPoshtaError === NP_WAYBILL_REVIEW;
+  const hasPickupRefs = isProviderRef(order.novaPoshtaCityRef) && isProviderRef(order.novaPoshtaBranchRef);
+  const pickupDelivery = order.deliveryMethod === "np_warehouse" || order.deliveryMethod === "np_parcel_locker";
+  const canCreateTtn = pickupDelivery && hasPickupRefs && !order.novaPoshtaTtn && !needsWaybillReview &&
+    order.status !== "CANCELLED" && (!order.paymentProvider || (order.paymentStatus === "PAID" && !!order.paidAt));
   const trackingUrl = order.novaPoshtaTtn
     ? `https://novaposhta.ua/tracking/?cargo_number=${encodeURIComponent(order.novaPoshtaTtn)}`
     : null;
@@ -142,10 +148,10 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
 
             {order.novaPoshtaTtn ? (
               <div className="mt-4 rounded-2xl bg-pink-50 p-4 text-sm">
-                <p className="font-semibold text-ink">ТТН: {order.novaPoshtaTtn}</p>
+                <p className="font-semibold text-ink">{statusCopy.waybill.tracking} · {order.novaPoshtaTtn}</p>
                 {trackingUrl && (
                   <Link href={trackingUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-hot underline">
-                    Відкрити трекінг Нової Пошти
+                    {statusCopy.waybill.openTracking}
                   </Link>
                 )}
               </div>
@@ -156,13 +162,14 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
                     Для цього замовлення не вибрано доставку Новою Поштою.
                   </p>
                 )}
-                {canCreateTtn && <CreateTtnButton orderId={order.id} />}
+                {pickupDelivery && !hasPickupRefs && <p className="text-sm text-ink/60">{statusCopy.waybill.details}</p>}
+                {canCreateTtn && <CreateTtnButton orderId={order.id} locale={locale} />}
               </div>
             )}
 
             {order.novaPoshtaError && (
               <p className="mt-4 rounded-2xl bg-red-50 p-3 text-sm text-red-700">
-                Помилка Нової Пошти: {order.novaPoshtaError}
+                {needsWaybillReview ? statusCopy.waybill.review : statusCopy.waybill.failed}
               </p>
             )}
           </div>

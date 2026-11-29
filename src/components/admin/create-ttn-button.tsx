@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { translations, type Locale } from "@/lib/i18n";
+import { NP_WAYBILL_REVIEW } from "@/lib/np-shipment";
 
 type CreateTtnResponse = {
   success: boolean;
@@ -13,9 +15,10 @@ type CreateTtnResponse = {
   alreadyCreated?: boolean;
 };
 
-export function CreateTtnButton({ orderId }: { orderId: string }) {
+export function CreateTtnButton({ orderId, locale }: { orderId: string; locale: Locale }) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
+  const copy = translations[locale].statuses.waybill;
 
   async function createTtn() {
     setLoading(true);
@@ -28,16 +31,17 @@ export function CreateTtnButton({ orderId }: { orderId: string }) {
 
       if (!response.ok || !data.success) {
         const details = data.missingFields?.length ? ` (${data.missingFields.join(", ")})` : "";
-        toast.error(`${data.error || "Не вдалося створити ТТН"}${details}`);
+        const message = data.error === NP_WAYBILL_REVIEW ? copy.review : data.missingFields?.length ? copy.details : copy.failed;
+        toast.error(`${message}${details}`);
         router.refresh();
         return;
       }
 
-      toast.success(data.alreadyCreated ? `ТТН вже створена: ${data.ttn}` : `ТТН створена: ${data.ttn}`);
+      toast.success(`${data.alreadyCreated ? copy.existing : copy.created} · ${data.ttn}`);
       router.refresh();
-    } catch (error) {
-      console.error(error);
-      toast.error("Помилка створення ТТН. Перевірте env Нової Пошти.");
+    } catch {
+      toast.error(copy.review);
+      router.refresh();
     } finally {
       setLoading(false);
     }
@@ -45,7 +49,7 @@ export function CreateTtnButton({ orderId }: { orderId: string }) {
 
   return (
     <Button type="button" size="lg" onClick={createTtn} disabled={loading} className="w-full">
-      {loading ? "Створюємо ТТН..." : "Створити ТТН"}
+      {loading ? copy.creating : copy.create}
     </Button>
   );
 }

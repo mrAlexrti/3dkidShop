@@ -7,6 +7,7 @@ import { getOnlinePaymentConfig } from "@/lib/payments/online-payment";
 import { getOrderResultPath, getAttemptResultPath } from "@/lib/payments/order-result";
 import { createHmac, randomUUID } from "node:crypto";
 import { checkoutIdentity } from "@/lib/payments/checkout-identity";
+import { validWarehouseSelection } from "@/lib/np-selection";
 import { verifiedPaymentRetry, type PaymentRetrySource } from "@/lib/payments/retry";
 
 
@@ -173,7 +174,8 @@ export async function createOrder(
     return { success: false, error: errors.products };
   }
 
-  const d = { ...parsed.data, customerEmail: parsed.data.customerEmail || "" };
+  const { npWarehouseSelection, ...checkout } = parsed.data;
+  const d = { ...checkout, customerEmail: checkout.customerEmail || "" };
   const customer = await customerSession();
   const customerId = customer?.id ?? null;
   const proof = cartProof.safeParse(accountCart);
@@ -228,6 +230,11 @@ export async function createOrder(
     }
   }
 
+  const manualWarehouse = d.npWarehouseRef === "manual";
+  if (d.deliveryType !== "np_courier" && !manualWarehouse &&
+      !validWarehouseSelection(d.npCityRef, d.npWarehouseRef, d.deliveryType, d.npWarehouseAddress ?? "", npWarehouseSelection)) {
+    return { success: false, error: translations[locale === "en" ? "en" : "ua"].checkout.lookup.invalidSelection };
+  }
   const onlineConfig = d.paymentMethod === "card_online" ? getOnlinePaymentConfig() : null;
   if (d.paymentMethod === "card_online" && retrySource) {
     try { if (await verifiedPaymentRetry(retrySource, customerId) !== key) return { success: false, error: errors.payment }; }
@@ -317,11 +324,11 @@ export async function createOrder(
             shippingAddress,
             deliveryMethod: d.deliveryType,
             city: d.npCityName,
-            postalCode: d.npWarehouseRef ?? d.npCityRef ?? "—",
+            postalCode: manualWarehouse ? "—" : d.npWarehouseRef || d.npCityRef || "—",
             novaPoshtaCity: d.npCityName,
-            novaPoshtaCityRef: d.npCityRef,
+            novaPoshtaCityRef: manualWarehouse ? null : d.npCityRef || null,
             novaPoshtaBranch: (d.deliveryType === "np_courier" ? d.npCourierAddress : d.npWarehouseAddress) || null,
-            novaPoshtaBranchRef: d.npWarehouseRef,
+            novaPoshtaBranchRef: manualWarehouse ? null : d.npWarehouseRef || null,
             comment: d.comment,
             paymentMethod: PAYMENT_LABELS[d.paymentMethod],
             ...(onlineConfig ? {

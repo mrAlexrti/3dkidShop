@@ -107,8 +107,8 @@ async function verifyNovaPoshta() {
     { Ref: "locker", Description: "Delivery point", Number: "3", TypeOfWarehouse: NP_LOCKER_TYPE },
     { Ref: "text-locker", Description: "Поштомат №4", Number: "4", TypeOfWarehouseRef: NP_WAREHOUSE_TYPE },
   ];
-  assert.deepEqual(filterWarehousesByDelivery(fixtures, "np_warehouse").map((item) => item.Ref), ["branch", "postal"]);
-  assert.deepEqual(filterWarehousesByDelivery(fixtures, "np_parcel_locker").map((item) => item.Ref), ["locker", "text-locker"]);
+  assert.deepEqual(filterWarehousesByDelivery(fixtures, "np_warehouse").map((item) => item.Ref), ["branch", "postal", "text-locker"]);
+  assert.deepEqual(filterWarehousesByDelivery(fixtures, "np_parcel_locker").map((item) => item.Ref), ["locker"]);
   console.log("PASS NP classification: actual type field, legacy alias, postal branch, locker and contradictory branch-type/locker-text remain disjoint.");
   if (process.argv.includes("--filters-only")) return;
   if (!process.env.NP_API_KEY) { console.log("SKIP live NP lookup: no API key configured."); return; }

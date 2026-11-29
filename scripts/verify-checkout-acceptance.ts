@@ -93,12 +93,12 @@ const work = sourceModule<typeof import("../src/lib/orders/take-into-work")>("sr
 const ttn = sourceModule<typeof import("../src/app/api/admin/orders/[id]/create-ttn/route")>("src/app/api/admin/orders/[id]/create-ttn/route.ts", { "next/server": { NextResponse }, "@/lib/prisma": { prisma: db }, "@/lib/payments/acceptance": acceptance, "@/lib/auth": { auth: async () => ({ user: { role: "ADMIN" } }) }, "@/lib/novaposhta": { createNovaPoshtaWaybill: forbidden }, "@/lib/notifications/orders": notifications, "@/lib/server-env": { readServerEnv: () => "https://shop.example.invalid" } });
 const admin = sourceModule<typeof import("../src/lib/actions/orders")>("src/lib/actions/orders.ts", { "@/lib/prisma": { prisma: db }, "@/lib/payments/acceptance": acceptance, "next/cache": { revalidatePath: () => {} }, "@/lib/actions/require-admin": { requireAdmin: async () => {} }, "@/lib/notifications/orders": notifications, "@/lib/order-status": orderStatus, "@/lib/payments/transitions": lifecycle, "@/lib/orders/take-into-work": work, "@/lib/status": status });
 const cron = sourceModule<typeof import("../src/app/api/cron/payments/route")>("src/app/api/cron/payments/route.ts", { "node:crypto": crypto, "next/server": { NextResponse }, "@/lib/server-env": serverEnv, "@/lib/payments/reconciliation": reconciliation, "@/lib/notifications/outbox": outbox });
-const data = { customerName: "Isolated", customerSurname: "QA", customerEmail: "qa@example.invalid", customerPhone: "+380000000000", deliveryType: "np_warehouse", npCityName: "QA city", npWarehouseRef: "qa", npWarehouseAddress: "QA address", paymentMethod: "card_online" };
+const data = { customerName: "Isolated", customerSurname: "QA", customerEmail: "qa@example.invalid", customerPhone: "+380000000000", deliveryType: "np_warehouse", npCityName: "QA city", npWarehouseRef: "manual", npWarehouseAddress: "QA address", paymentMethod: "card_online" };
 const items: CartItem[] = [{ id: "p1", productId: "p1", name: "Forged", slug: "p1", image: "/images/placeholder.svg", price: .01, quantity: 1 }];
 const current = () => db.orders.at(-1)!;
 const submit = (key = crypto.randomUUID(), method = "card_online") => action.createOrder({ ...data, paymentMethod: method }, items, "en", key);
 function reset() {
-  db.orders = []; db.notifications = []; db.events = []; db.collisions = 0;
+  db.orders = []; db.notifications = []; db.events = []; db.collisions = 0; db.numberLocks = 0;
   db.products = [{ id: "p1", name: "Server product", price: "199.00", options: [], isActive: true, isOrderable: true, stock: 0 }];
   creates = queries = emailSends = 0; telegramSends.length = 0; emailMessages.length = 0; snapshots.clear(); onCreate = undefined;
   keyboards.length = 0;
@@ -110,6 +110,20 @@ function paid(patch: Row = {}) {
 const post = (snapshot: Row, signature = "qa-verified") => webhook.POST(new Request("https://shop.example.invalid/webhook", { method: "POST", headers: { "x-sign": signature }, body: JSON.stringify(snapshot) }));
 const runOutbox = () => outbox.recoverNotificationOutbox(new Date(Date.now() + 10000));
 async function verify() {
+  const { issueWarehouseSelection } = await import("../src/lib/np-selection");
+  const cityRef = "00000000-0000-4000-8000-000000000031";
+  const warehouseRef = "00000000-0000-4000-8000-000000000032";
+  const selection = { ...data, npCityRef: cityRef, npWarehouseRef: warehouseRef,
+    npWarehouseSelection: issueWarehouseSelection(cityRef, warehouseRef, "np_warehouse", data.npWarehouseAddress) };
+  for (const method of ["cash_on_delivery", "card_online"]) {
+    reset();
+    const forged = await action.createOrder({ ...selection, deliveryType: "np_parcel_locker", paymentMethod: method }, items, "en", crypto.randomUUID());
+    assert.deepEqual(forged, { success: false, error: translations.en.checkout.lookup.invalidSelection });
+    assert.equal(db.orders.length, 0);
+    assert.ok((await action.createOrder({ ...selection, paymentMethod: method }, items, "en", crypto.randomUUID())).success);
+    assert.equal(current().novaPoshtaCityRef, cityRef);
+    assert.equal(current().novaPoshtaBranchRef, warehouseRef);
+  }
   // A new storefront quote must not create an order/invoice if pricing changed
   // between browser reconciliation and the locked transaction. Legacy clients
   // below still exercise authoritative server pricing and Mono replay behavior.

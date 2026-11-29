@@ -15,6 +15,7 @@ export function getCheckoutSchema(locale: Locale = "ua") {
   npCityName: z.string().trim().min(2, message.city),
   npWarehouseRef: z.string().optional(),
   npWarehouseAddress: z.string().optional(),
+  npWarehouseSelection: z.string().max(80, translations[locale].checkout.lookup.invalidSelection).optional(),
   npCourierAddress: z.string().optional(),
 
   paymentMethod: z.enum(["card_online", "cash_on_delivery", "pay_on_pickup"], { error: message.invalid }),

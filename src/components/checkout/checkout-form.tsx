@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 
 import { useLangStore } from "@/store/lang-store";
 import { useCitySearch, useWarehouses } from "./use-np-lookups";
+import { warehouseLabel } from "@/lib/np-warehouse-types";
 import type { NPCity, NPWarehouse } from "@/lib/np-warehouse-types";
 
 function PaymentBtn({
@@ -121,6 +122,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
     setValue("npCityRef",  c.Ref,         { shouldValidate: true });
     setValue("npCityName", c.Description, { shouldValidate: true });
     setValue("npWarehouseRef", "");
+    setValue("npWarehouseSelection", "");
     setValue("npWarehouseAddress", "");
     setCityText(c.Description);
     setCityPicked(true);
@@ -134,6 +136,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
   function changeDelivery(id: CheckoutInput["deliveryType"]) {
     setValue("deliveryType", id);
     setValue("npWarehouseRef", "");
+    setValue("npWarehouseSelection", "");
     setValue("npWarehouseAddress", "");
     setWarehouseText("");
     setWarehousePicked(false);
@@ -141,8 +144,9 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
   }
 
   function pickWarehouse(w: NPWarehouse) {
-    const label = `${w.Number ? `№${w.Number} — ` : ""}${w.Description}`;
+    const label = warehouseLabel(w);
     setValue("npWarehouseRef", w.Ref, { shouldValidate: true });
+    setValue("npWarehouseSelection", w.selection ?? "");
     setValue("npWarehouseAddress", label, { shouldValidate: true });
     setWarehouseText(label);
     setWarehousePicked(true);
@@ -267,6 +271,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
                 setValue("npCityRef", "");
                 setValue("npCityName", e.target.value, { shouldValidate: true });
                 setValue("npWarehouseRef", "");
+                setValue("npWarehouseSelection", "");
                 setValue("npWarehouseAddress", "");
                 setWarehouseText("");
                 setWarehousePicked(false);
@@ -278,11 +283,17 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
               autoComplete="off"
             />
             {citySearch.loading && (
-              <Loader2 size={14} className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-pink-400" />
+              <span role="status" className="absolute right-3 top-1/2 -translate-y-1/2">
+                <Loader2 size={14} aria-hidden="true" className="animate-spin text-pink-400" />
+                <span className="sr-only">{c.delivery.loading}</span>
+              </span>
             )}
           </div>
           {errors.npCityName && <p className="mt-1 text-xs text-pink-600">{errorText("npCityName")}</p>}
           {citySearch.error && <p className="mt-1 text-xs text-pink-600">{c.lookup.unavailable}</p>}
+          {citySearch.error && <button type="button" className="text-sm underline" onClick={() => citySearch.search(cityText)}>{c.lookup.retry}</button>}
+          {!cityPicked && !citySearch.error && !citySearch.loading && cityText.trim().length >= 2 && citySearch.cities.length === 0 &&
+            <p className="mt-1 text-xs text-ink/60">{c.lookup.noCities}</p>}
 
           {citySearch.cities.length > 0 && !cityPicked && (
             <ul className="absolute left-0 right-0 top-full z-30 mt-1 max-h-52 overflow-y-auto rounded-xl border border-pink-100 bg-white shadow-lg">
@@ -308,7 +319,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
               {deliveryType === "np_parcel_locker" ? c.delivery.locker : c.delivery.warehouse}
             </label>
             {wh.loading && <p role="status" className="mb-1 flex items-center gap-2 text-xs text-ink/60"><Loader2 size={14} className="animate-spin" />{c.delivery.loading}</p>}
-            {wh.error || !npCityRef ? (
+            {(wh.error && !wh.hasMore) || !npCityRef ? (
               <input
                 className={inp}
                 id="np-warehouse" placeholder={deliveryType === "np_parcel_locker" ? c.lookup.manualLocker : c.lookup.manualBranch}
@@ -316,6 +327,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
                 onChange={(e) => {
                   setWarehouseText(e.target.value);
                   setValue("npWarehouseRef", e.target.value ? "manual" : "", { shouldValidate: true });
+                  setValue("npWarehouseSelection", "");
                   setValue("npWarehouseAddress", e.target.value, { shouldValidate: true });
                 }}
               />
@@ -337,6 +349,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
                       setWarehouseText(nextValue);
                       setWarehousePicked(false);
                       setValue("npWarehouseRef", "");
+                      setValue("npWarehouseSelection", "");
                       setValue("npWarehouseAddress", nextValue, { shouldValidate: true });
                       wh.search(npCityRef, nextValue, warehouseDeliveryType);
                     }}
@@ -350,19 +363,28 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
                             className="w-full px-4 py-2.5 text-left text-sm hover:bg-pink-50"
                             onClick={() => pickWarehouse(w)}
                           >
-                            {w.Number ? `№${w.Number} — ` : ""}{w.Description}
+                            {warehouseLabel(w)}
                           </button>
                         </li>
                       ))}
                     </ul>
                   )}
                 </div>
-                {warehouseText.trim().length > 0 && !wh.loading && !warehousePicked && wh.warehouses.length === 0 && !wh.error && (
-                  <p className="mt-1 text-xs text-ink/40">{c.lookup.empty}</p>
+                {warehouseText.trim().length > 0 && !wh.loading && !warehousePicked && wh.warehouses.length === 0 && !wh.error && !wh.hasMore && !wh.limited && (
+                  <p className="mt-1 text-xs text-ink/60">{deliveryType === "np_parcel_locker" ? c.lookup.noLockers : c.lookup.noBranches}</p>
                 )}
               </>
             )}
             {wh.error && <p className="mt-1 text-xs text-pink-600">{c.lookup.unavailable}</p>}
+            {(wh.hasMore || wh.error) && !wh.loading && npCityRef && <button type="button" className="mt-1 text-sm underline" onClick={() => {
+              if (wh.hasMore) wh.more();
+              else {
+                setValue("npWarehouseRef", "");
+                setValue("npWarehouseSelection", "");
+                wh.search(npCityRef, warehouseText, warehouseDeliveryType);
+              }
+            }}>{wh.error ? c.lookup.retry : c.lookup.more}</button>}
+            {wh.limited && <p className="mt-1 text-xs text-ink/60">{c.lookup.limited}</p>}
             {(errors.npWarehouseRef || errors.npWarehouseAddress) && (
               <p className="mt-1 text-xs text-pink-600">
                 {errorText("npWarehouseRef")}
@@ -387,6 +409,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
         <input type="hidden" {...register("npCityRef")} />
         <input type="hidden" {...register("npCityName")} />
         <input type="hidden" {...register("npWarehouseRef")} />
+        <input type="hidden" {...register("npWarehouseSelection")} />
         <input type="hidden" {...register("npWarehouseAddress")} />
         <input type="hidden" {...register("deliveryType")} />
 

@@ -5,7 +5,7 @@ import { emitOrderEvents } from "@/lib/notifications/orders";
 import { isNovaPoshtaDelivered, isNovaPoshtaCodPaid } from "@/lib/status";
 import { getOrderStatusAfterNovaPoshtaSync } from "@/lib/order-status";
 import { readServerEnv } from "@/lib/server-env";
-import { isCashOnDelivery } from "@/lib/payments/payment-method";
+import { CASH_ON_DELIVERY_LABELS, isCashOnDelivery } from "@/lib/payments/payment-method";
 import { moneyMinorUnits } from "@/lib/payments/money";
 
 export const dynamic = "force-dynamic";
@@ -50,6 +50,8 @@ export async function GET(request: Request) {
   const orders = await prisma.order.findMany({
     where: {
       novaPoshtaTtn: { not: null },
+      status: { not: "CANCELLED" },
+      OR: [{ novaPoshtaDeliveredAt: null }, { paymentProvider: null, paidAt: null, paymentMethod: { in: CASH_ON_DELIVERY_LABELS, mode: "insensitive" } }],
     },
     orderBy: [{ novaPoshtaSyncedAt: "asc" }, { createdAt: "desc" }],
     take: limit,
@@ -81,8 +83,8 @@ export async function GET(request: Request) {
     const status = statusesByTtn.get(statusByTtnKey(ttn));
     if (!status) {
       errors += 1;
-      await prisma.order.update({
-        where: { id: order.id },
+      await prisma.order.updateMany({
+        where: { id: order.id, novaPoshtaTtn: ttn, novaPoshtaSyncedAt: order.novaPoshtaSyncedAt },
         data: {
           novaPoshtaSyncedAt: new Date(),
           novaPoshtaError: "Nova Poshta did not return status for this TTN.",
@@ -92,24 +94,26 @@ export async function GET(request: Request) {
     }
 
     const deliveredNow = isNovaPoshtaDelivered(status);
-    const codAmountMatches = status.codAmount === null || moneyMinorUnits(String(status.codAmount)) === moneyMinorUnits(order.total.toString());
+    const deliveredPreviously = Boolean(order.novaPoshtaDeliveredAt) ||
+      isNovaPoshtaDelivered({ status: order.novaPoshtaStatus ?? "", statusCode: order.novaPoshtaStatusCode ?? "" });
+    const codAmountMatches = status.codAmount !== null && moneyMinorUnits(String(status.codAmount)) === moneyMinorUnits(order.total.toString());
     const codPaidNow = !order.paymentProvider && isCashOnDelivery(order.paymentMethod) && status.codStatusReliable && codAmountMatches && isNovaPoshtaCodPaid(status);
     const deliveredAt = status.deliveredAt ?? order.novaPoshtaDeliveredAt;
     const paidAt = order.paidAt ?? (codPaidNow ? new Date() : null);
     const nextOrderStatus = getOrderStatusAfterNovaPoshtaSync({
       currentStatus: order.status,
-      isDelivered: Boolean(deliveredAt) || deliveredNow,
+      isDelivered: Boolean(deliveredAt) || deliveredNow || deliveredPreviously,
       isPaid: Boolean(paidAt) && !["REFUNDED", "FAILED", "CANCELLED"].includes(order.paymentStatus ?? ""),
     });
     const data = {
       ...(nextOrderStatus !== order.status ? { status: nextOrderStatus } : {}),
       paidAt,
-      novaPoshtaStatus: status.status || null,
-      novaPoshtaStatusCode: status.statusCode || null,
+      novaPoshtaStatus: deliveredPreviously && !deliveredNow ? order.novaPoshtaStatus : status.status || null,
+      novaPoshtaStatusCode: deliveredPreviously && !deliveredNow ? order.novaPoshtaStatusCode : status.statusCode || null,
       novaPoshtaDeliveredAt: deliveredAt,
-      novaPoshtaCodStatus: status.codStatus || null,
-      novaPoshtaCodStatusCode: status.codStatusCode || null,
-      novaPoshtaCodAmount: status.codAmount,
+      novaPoshtaCodStatus: order.paidAt && !codPaidNow ? order.novaPoshtaCodStatus : status.codStatus || null,
+      novaPoshtaCodStatusCode: order.paidAt && !codPaidNow ? order.novaPoshtaCodStatusCode : status.codStatusCode || null,
+      novaPoshtaCodAmount: order.paidAt && !codPaidNow ? order.novaPoshtaCodAmount : status.codAmount,
       novaPoshtaSyncedAt: new Date(),
       novaPoshtaError: null,
     };

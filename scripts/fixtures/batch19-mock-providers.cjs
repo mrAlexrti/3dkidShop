@@ -80,13 +80,15 @@ globalThis.fetch = async (input, init) => {
     if (calledMethod === "searchSettlements") {
       return methodProperties.CityName === "failure"
         ? Response.json({ success: false, errors: ["Synthetic upstream unavailable"] })
-        : Response.json({ success: true, data: [{ Addresses: [{ DeliveryCity: "qa-city", Present: "Synthetic City" }] }] });
+        : Response.json({ success: true, data: [{ Addresses: [{ DeliveryCity: "00000000-0000-4000-8000-000000000031", Present: "Synthetic City" }] }] });
     }
-    if (calledMethod === "getWarehouses" && methodProperties.CityRef === "qa-city") {
+    if (calledMethod === "getWarehouses" && methodProperties.CityRef === "00000000-0000-4000-8000-000000000031") {
       if (methodProperties.FindByString === "failure") return Response.json({ success: false, errors: ["Synthetic warehouse failure"] });
-      const locker = methodProperties.FindByString === "Locker";
+      const street = methodProperties.FindByString === "Василя Стуса";
+      if (methodProperties.Page > (street ? 2 : 1)) return Response.json({ success: true, data: [] });
+      const locker = methodProperties.FindByString === "Locker" || (street && methodProperties.Page === 2);
       return Response.json({ success: true, data: [{
-        Ref: locker ? "qa-locker" : "qa-branch", Description: locker ? "Synthetic Locker" : "Synthetic Branch",
+        CityRef: methodProperties.CityRef, Ref: locker ? "00000000-0000-4000-8000-000000000033" : "00000000-0000-4000-8000-000000000032", Description: locker ? "Synthetic Locker" : "Synthetic Branch",
         TypeOfWarehouse: locker ? "f9316480-5f2d-425d-bc2c-ac7cd29decf0" : "9a68df70-0267-42a8-bb5c-37f427e36ee4",
       }] });
     }

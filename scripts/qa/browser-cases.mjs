@@ -255,16 +255,16 @@ export async function runCase(id, browser) {
     })()`);
     const [cityStatus, city] = await post("searchSettlements", {CityName: "Synthetic"});
     assert.equal(cityStatus, 200);
-    assert.equal(city.data[0].Addresses[0].DeliveryCity, "qa-city");
-    for (const [name, ref] of [["Branch", "qa-branch"], ["Locker", "qa-locker"]]) {
-      const [status, response] = await post("getWarehouses", {CityRef: "qa-city", FindByString: name});
+    assert.equal(city.data[0].Addresses[0].DeliveryCity, "00000000-0000-4000-8000-000000000031");
+    for (const [name, ref] of [["Branch", "00000000-0000-4000-8000-000000000032"], ["Locker", "00000000-0000-4000-8000-000000000033"]]) {
+      const [status, response] = await post("getWarehouses", {CityRef: "00000000-0000-4000-8000-000000000031", FindByString: name});
       assert.equal(status, 200);
       assert.equal(response.data[0].Ref, ref);
     }
     const [status, response] = await post("searchSettlements", {CityName: "failure"});
     assert.equal(status, 502);
     assert.equal(response.success, false);
-    assert.equal((await post("getWarehouses", {CityRef: "qa-city", TypeOfWarehouseRef: "unknown"}))[0], 400);
+    assert.equal((await post("getWarehouses", {CityRef: "00000000-0000-4000-8000-000000000031", TypeOfWarehouseRef: "unknown"}))[0], 400);
     return pass("Checkout-origin Nova Poshta proxy returned mock city, branch and locker data, rejected an unsafe type and surfaced an upstream failure.");
   }
 
@@ -278,6 +278,15 @@ export async function runCase(id, browser) {
     await clickLabel("Synthetic Branch");
     assert.equal(await read("#np-warehouse", "value"), "Synthetic Branch");
     await clickLabel("Parcel Locker", ".sf-delivery-options button");
+    assert.equal(await read("#np-warehouse", "value"), "");
+    assert.equal(await read('input[name="npWarehouseRef"]', "value"), "");
+    await fill("#np-warehouse", "Василя Стуса");
+    await clickLabel("Show more");
+    await clickLabel("Synthetic Locker");
+    assert.equal(await read('input[name="npWarehouseRef"]', "value"), "00000000-0000-4000-8000-000000000033");
+    await fill("#np-city", "Synthetic");
+    assert.equal(await read('input[name="npWarehouseRef"]', "value"), "");
+    await clickLabel("Synthetic City");
     await fill("#np-warehouse", "Locker");
     await clickLabel("Synthetic Locker");
     assert.equal(await read("#np-warehouse", "value"), "Synthetic Locker");
@@ -294,7 +303,8 @@ export async function runCase(id, browser) {
     assert.equal(order.customerId, null);
     assert.equal(order.paymentMethod, "Накладений платіж");
     assert.equal(order.deliveryMethod, "np_parcel_locker");
-    assert.equal(order.novaPoshtaBranchRef, "manual");
+    assert.equal(order.novaPoshtaBranchRef, null);
+    assert.equal(order.novaPoshtaCityRef, null);
     assert.match(order.shippingAddress, /Fixture locker 123/);
     assert.equal(order.items.length, 1);
     assert.equal(order.items[0].quantity, 1);
