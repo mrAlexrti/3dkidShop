@@ -17,7 +17,7 @@ For evidence, record the QA case, date/time and timezone, deployed SHA, language
 
 ## M01 · Physical phone and Nova Poshta search
 
-Mobile UX was reported PASS 24/24. Branch and locker search by address and number and selection passed. The operator did not see continuation during those searches. After approving and deploying this batch, use the remaining checks below for the changed size and gallery behavior. Keep the broader scenarios as reference.
+Mobile UX was reported PASS 24/24. Branch and locker search by address and number and selection passed. The operator did not see continuation during those searches. Detail and fullscreen GIF playback then passed the operator spot check. The size spot check failed for Kiki and was addressed separately by FINAL-QA-FIX-02B. Keep the broader checks below as reference.
 
 **Purpose and prerequisites.** Verify real touch and scrolling behavior, label readability and the remaining BUG-04 Production pagination scenario. Use a physical smartphone with a current browser and a fresh guest session. Use real cities and carrier listing data, with no customer information or order submission.
 

@@ -27,6 +27,31 @@ async function verify() {
     assert.deepEqual(found.map(size => sizeLabel(size, "en")), expected.map(size => size.valueEn));
   }
 
+  const named = (value: string, valueEn: string, displayPosition: number) => ({ ...small, id: value, value, valueEn, displayPosition });
+  const extended = [
+    named("Дуже маленька іграшка", "Extra‑Small Toy", 50),
+    named("Маленький Кікі", "Little Kiki", 40),
+    named("Дракон (середня модель)", "Dragon (Medium model)", 30),
+    named("Великий Кікі", "Big Kiki", 20),
+    named("Дуже велика іграшка", "Extra Large Toy", 10),
+    named("Розмір моделі М", "Model M", 1),
+    named("Кікінг", "Smallville", 2),
+    named("Маленький дракон", "Large Dragon", 3),
+    named("Мала або велика", "Toy", 4),
+  ];
+  assert.deepEqual(variants([...extended].reverse()).map(size => size.id), extended.map(size => size.id));
+  assert.deepEqual(variants([
+    named("велике ведмежа", "Large Bear", 0),
+    named("мале ведмежа", "Small Bear", 2),
+    named("середнє ведмежа", "Medium Bear", 1),
+  ]).map(size => size.labelEn), ["Small Bear", "Medium Bear", "Large Bear"]);
+  assert.deepEqual(variants([
+    named("L", "", 0), named("S", "", 2), named("Ｍ", "", 1),
+  ]).map(size => size.labelUa), ["S", "Ｍ", "L"]);
+  assert.deepEqual(variants([
+    named("Фігурка велика", "", 0), named("Модель", "Small Dragon", 2), named("Іграшка", "Medium Dragon", 1),
+  ]).map(size => size.labelUa), ["Модель", "Іграшка", "Фігурка велика"]);
+
   const colors = [{ id: "a", value: "Pink", displayPosition: 5 }, { id: "b", value: "Blue", displayPosition: 0 }];
   const native = publicConfiguration({
     optionMode: "COLOR_SIZE", price: 100, options: [

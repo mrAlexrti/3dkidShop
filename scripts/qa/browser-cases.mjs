@@ -642,6 +642,35 @@ export async function runCase(id, browser) {
     return pass("In UA and EN, date field constraints show the app locale, focus and clear in place. The server still reports an invalid date range.");
   }
 
+  if (id === "EXTENDED-SIZE") {
+    await db.productOption.create({ data: { productId: "qa_product", name: "Size", values: { create: [
+      { value: "Великий Кікі", valueEn: "Big Kiki", price: 100, displayPosition: 0 },
+      { value: "Маленький Кікі", valueEn: "Little Kiki", price: 225, displayPosition: 1 },
+    ] } } });
+    await db.productOptionValue.update({ where: { id: "large" }, data: { value: "Великий дракон", valueEn: "Large Dragon", displayPosition: 0 } });
+    await db.productOptionValue.update({ where: { id: "medium" }, data: { value: "Середній дракон", valueEn: "Medium Dragon", displayPosition: 1 } });
+    await db.productOptionValue.update({ where: { id: "small" }, data: { value: "Маленький дракон", valueEn: "Small Dragon", displayPosition: 2 } });
+    for (const [width, locale] of [[390, "ua"], [390, "en"], [1280, "ua"], [1280, "en"]]) {
+      await localized(width, locale);
+      const en = locale === "en";
+      for (const [route, dimension, expected] of [
+        ["/product/qa-cat", 1, en ? ["Little Kiki", "Big Kiki"] : ["Маленький Кікі", "Великий Кікі"]],
+        ["/product/qa-colors", 2, en ? ["Small Dragon", "Medium Dragon", "Large Dragon", "Mini 3 cm"] : ["Маленький дракон", "Середній дракон", "Великий дракон", "Міні 3 см"]],
+      ]) {
+        await go(route);
+        const buttons = `.sf-product-options fieldset:nth-of-type(${dimension}) button[aria-pressed]`;
+        await waitFor(buttons);
+        const actual = await evaluate(`[...document.querySelectorAll(${JSON.stringify(buttons)})].map(b => [b.textContent.trim(), b.getAttribute("aria-pressed")])`);
+        assert.deepEqual(actual, expected.map(label => [label, "false"]));
+        if (dimension === 1) {
+          await click(buttons);
+          await textIncludes("225", ".sf-product-options p[aria-live]");
+        }
+      }
+    }
+    return pass("Actual Kiki labels and extended native Dragon labels render in semantic order at 390 and 1280 px in both languages, with initial selection and size price preserved.");
+  }
+
   if (id === "FINAL-GALLERY") {
     const gif = "https://preview.example.test/a.gif";
     await db.product.update({ where: { id: "qa_product" }, data: { hoverGifUrl: null } });

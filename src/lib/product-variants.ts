@@ -26,17 +26,28 @@ const isSizeGroup = (name: string) => ["Розмір", "Size"].includes(name);
 const hasExplicitPrice = (value: PriceValue) => value.price != null && Number.isFinite(Number(value.price)) && Number(value.price) > 0;
 
 const standardSizes = [
-  ["xxs"], ["xs", "extra small", "дуже малий", "дуже маленький"],
-  ["s", "small", "малий", "маленький", "мала", "маленька", "мале", "маленьке"],
+  ["xxs"], ["xs", "extra small", "дуже малий", "дуже маленький", "дуже мала", "дуже маленька", "дуже мале", "дуже маленьке"],
+  ["s", "small", "little", "малий", "маленький", "мала", "маленька", "мале", "маленьке"],
   ["m", "medium", "середній", "середня", "середнє"],
-  ["l", "large", "великий", "велика", "велике"],
-  ["xl", "extra large", "дуже великий"], ["xxl", "2xl"], ["xxxl", "3xl"],
+  ["l", "large", "big", "великий", "велика", "велике"],
+  ["xl", "extra large", "дуже великий", "дуже велика", "дуже велике"], ["xxl", "2xl"], ["xxxl", "3xl"],
 ];
+const sizeRanks = new Map(standardSizes.flatMap((aliases, rank) => aliases.map(alias => [alias, rank] as const)));
+// Long descriptors consume their shorter aliases. Single letters are exact-label only.
+const extendedSizes = [...sizeRanks.keys()].filter(alias => alias.length > 1).sort((a, b) => b.length - a.length);
+const sizeDescriptor = new RegExp(`(?<![\\p{L}\\p{N}\\p{M}])(?:${extendedSizes.join("|")})(?![\\p{L}\\p{N}\\p{M}])`, "gu");
 type OrderableSize = Pick<SizeVariant, "labelUa" | "labelEn" | "displayPosition">;
 function sizeRank(size: OrderableSize) {
-  const labels = [size.labelUa, size.labelEn].map(label => label?.normalize("NFKC").trim().toLowerCase());
-  const rank = standardSizes.findIndex(aliases => aliases.some(alias => labels.includes(alias)));
-  return rank < 0 ? standardSizes.length : rank;
+  const ranks = new Set<number>();
+  for (const label of [size.labelUa, size.labelEn]) {
+    if (!label) continue;
+    const normalized = label.normalize("NFKC").toLowerCase().replace(/[\s\p{Pd}]+/gu, " ").trim();
+    const exact = sizeRanks.get(normalized);
+    if (exact !== undefined) ranks.add(exact);
+    else for (const [descriptor] of normalized.matchAll(sizeDescriptor)) ranks.add(sizeRanks.get(descriptor)!);
+  }
+  // Conflicting descriptors in either language leave the order to displayPosition.
+  return ranks.size === 1 ? [...ranks][0] : standardSizes.length;
 }
 
 export function compareSizeOrder(a: OrderableSize, b: OrderableSize) {

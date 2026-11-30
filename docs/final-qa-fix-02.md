@@ -23,6 +23,14 @@ The detail page reuses the existing product GIF URL and uses the primary product
 
 ## Operator acceptance
 
+### FINAL-QA-FIX-02B
+
+On Production `7c6fd06b57a9d002a4b4ba41c939dd5f8157c9b8`, operator acceptance of FQA-UX-01 failed. A read-only Kiki check reproduced `Великий Кікі → Маленький Кікі` in Ukrainian and `Big Kiki → Little Kiki` in English. The original matcher only recognized whole labels. The shared matcher now recognizes complete descriptors within longer labels, gives multiword descriptors priority and restricts single-letter aliases to standalone labels. Conflicting ranks across either language fall back to existing custom-size positions. Both native and legacy paths share this matcher. Existing product records need no correction.
+
+The operator confirmed FQA-UX-02 GIF gallery and fullscreen acceptance on Production. **PASS — operator reported.** The follow-up contains no GIF implementation change.
+
+The focused source regression passed for exact Kiki names, Ukrainian gender variants, embedded English and Ukrainian labels, multiword descriptors, sparse sizes, aliases, and conflicting or custom labels. Optimized build and disposable PostgreSQL/Edge run `1bc6b66d-afa0-420a-bf44-7ca67c0d4d1d` passed for the exact Kiki and native Dragon patterns in both languages at 390 and 1280 px. Post-deployment evidence is kept locally under `coverage/final-qa-fix-02b-release/` in the isolated worktree.
+
 - M01.1 mobile UX PASS 24/24, with homepage/navigation 5/5, catalog 7/7, product detail 6/6 and cart/checkout 6/6. Existing findings are retained. The correction and new GIF behavior need a narrow physical-phone spot check after release.
 - M01.2 Production address/number search and destination selection passed. Live continuation visibility was not confirmed and a broader query is only needed if verifying continuation or investigating a missing eligible point.
 - M02 public Google OAuth PASS 6/6. Successful authentication, no testing or unverified warning, correct branding, account entry, logout and repeat login to the same account.

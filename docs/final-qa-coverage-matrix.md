@@ -98,6 +98,14 @@ The original rows remain historical. The operator's identifiers FQA-UX-01 and FQ
 | M02 Public Google OAuth | PASS — operator reported | 6/6. Fresh authentication, no warning, published branding, account entry, logout and repeat sign-in to the same account. Deliberate account linking remains separate if still pending. |
 | M03.1 Online checkout preparation | PASS — operator reported | 8/8 through comment entry. Earlier Monobank payment and settlement history was reported separately. M03.2 payment submission and subsequent live checks remain open. |
 
+## FINAL-QA-FIX-02B
+
+| Scenario | Outcome | Evidence |
+| --- | --- | --- |
+| FQA-UX-01 on FINAL-QA-FIX-02A | FAIL — operator reported and independently reproduced | Public Kiki displayed large before small in both locales on `7c6fd06`. [Reproduction and correction](final-qa-fix-02.md#final-qa-fix-02b) |
+| FQA-UX-02 on FINAL-QA-FIX-02A | PASS — operator reported | Product detail GIF and fullscreen behavior accepted. |
+| FQA-UX-01 on FINAL-QA-FIX-02B | PASS — newly executed, local | Kiki/Dragon labels in both languages on mobile and desktop, with focused source checks for ambiguous and custom labels. [Evidence](final-qa-fix-02.md#final-qa-fix-02b) |
+
 ## FINAL-QA-FIX-01 retest
 
 The original rows above retain the findings on the deployed baseline. These candidate rows add separate evidence while live acceptance remains open.

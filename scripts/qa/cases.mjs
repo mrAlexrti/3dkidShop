@@ -124,6 +124,7 @@ add("focused", "catalog", [
   ["PRELAUNCH-02", "QA-06/12", "Verify bilingual delivery, returns and privacy, the customer footer, managed social links and checkout draft preservation."],
   ["UX-17-18", "QA-05/11/12", "Verify catalog favorite geometry, localized touch playback on demand, swipes, desktop hover and reduced motion."],
   ["FINAL-GALLERY", "FINAL-QA-FIX-02", "Verify semantic size ordering and product gallery GIF activation, fullscreen, navigation and reduced motion."],
+  ["EXTENDED-SIZE", "FINAL-QA-FIX-02B", "Verify production-shaped extended size labels on native and legacy product pages in Ukrainian and English."],
 ]);
 add("focused", "admin", [
   ["ADMIN-FILTER", "QA-09/10", "Localize date field constraints and preserve the payment filters' server-side date range validation."],
