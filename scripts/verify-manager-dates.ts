@@ -44,9 +44,10 @@ async function verify() {
     const order = fixture(); const rendered = templates.renderNotification("ORDER_CREATED", order, locale, channel);
     const text = channel === "telegram" ? rendered.telegram : rendered.html;
     const t = translations[locale].notifications;
-    for (const [label, value] of [[t.created, order.createdAt], [t.accepted, order.acceptedAt], [t.paid, order.paidAt]] as const) {
+    for (const [label, value] of [[t.created, order.createdAt], [t.paid, order.paidAt]] as const) {
       assert.equal(text.includes(`${label}: ${dates.formatManagerDateTime(value, locale)}`), channel === "telegram");
     }
+    assert.ok(!text.includes(`${t.accepted}:`));
     const cod = { ...order, paymentMethod: "cash_on_delivery", paymentProvider: null, paymentStatus: "PENDING", paidAt: null };
     const codMessage = templates.renderNotification("ORDER_CREATED", cod, locale, channel);
     const codText = channel === "telegram" ? codMessage.telegram : codMessage.html;
@@ -55,12 +56,22 @@ async function verify() {
     if (channel === "telegram") {
       assert.match(JSON.stringify(codMessage.telegramKeyboard), /oc1:qa-order/); assert.match(JSON.stringify(codMessage.telegramKeyboard), /ox1:qa-order/);
       assert.doesNotMatch(JSON.stringify(rendered.telegramKeyboard), /oc1:|ox1:/);
+      assert.match(JSON.stringify(rendered.telegramKeyboard), /ow1:qa-order/);
+      for (const status of ["PROCESSING", "COMPLETED", "CANCELLED"]) {
+        const late = templates.renderNotification("ORDER_CREATED", { ...order, status }, locale, channel);
+        assert.deepEqual(late.telegramKeyboard?.inline_keyboard.flat().map(button => button.url), ["https://www.3dkid.shop/admin/orders/qa-order"]);
+      }
+      const unpaid = templates.renderNotification("ORDER_CREATED", { ...order, paymentStatus: "PENDING", paidAt: null }, locale, channel);
+      assert.ok(!unpaid.telegram.includes(`${t.paid}:`));
+      assert.doesNotMatch(JSON.stringify(unpaid.telegramKeyboard), /ow1:/);
     }
   }
   const db = new PaymentMemory(); const sent: unknown[] = [];
+  db.orders = [fixture()];
+  const settings = events.defaultNotificationSettings();
   const outbox = sourceModule<typeof import("../src/lib/notifications/outbox")>("src/lib/notifications/outbox.ts", {
     "node:crypto": crypto, "@/lib/prisma": { prisma: db }, "./templates": templates,
-    "./settings": { getNotificationSettings: async () => events.defaultNotificationSettings() },
+    "./settings": { getNotificationSettings: async () => settings },
     "./telegram": { sendTelegramMessage: async (text: string, keyboard: unknown) => { sent.push({ text, keyboard }); return { sent: true }; } },
     "./email": { sendEmail: async (message: unknown) => { sent.push(message); return { sent: true }; } },
   });
@@ -70,17 +81,29 @@ async function verify() {
   await outbox.recoverNotificationOutbox(new Date(Date.now() + 10000));
   await outbox.recoverNotificationOutbox(new Date(Date.now() + 10000));
   assert.deepEqual(db.notifications.map((row) => row.payload), frozen); assert.equal(sent.length, 2);
-  // Preexisting outbox payload is delivered verbatim; templates are never used
-  // to rewrite it, and a SENT historical row is never sent again.
+  // Pending Telegram gets current data. The original event and email payload
+  // are immutable, and a sent row is never delivered again.
   db.notifications = []; sent.length = 0;
   const oldPayload = { telegram: "Historical immutable body", keyboard: { inline_keyboard: [[{ text: "Old action", callback_data: "ow1:qa-order" }]] }, subject: "", html: "" };
-  db.notifications.push({ id: "old", event: "ORDER_CREATED", channel: "telegram", state: "PENDING", payload: structuredClone(oldPayload), attemptCount: 0, nextAttemptAt: new Date() });
+  db.notifications.push({ id: "old", orderId: "qa-order", event: "ORDER_CREATED", channel: "telegram", state: "PENDING", payload: structuredClone(oldPayload), attemptCount: 0, nextAttemptAt: new Date() });
   const oldEmail = { telegram: "", to: "qa@example.invalid", subject: "Historical subject", html: "<p>Historical mail</p>" };
-  db.notifications.push({ id: "old-email", event: "ORDER_CREATED", channel: "email", state: "PENDING", payload: structuredClone(oldEmail), attemptCount: 0, nextAttemptAt: new Date() });
-  await outbox.recoverNotificationOutbox(new Date(Date.now() + 10000)); await outbox.recoverNotificationOutbox(new Date(Date.now() + 10000));
-  assert.deepEqual(sent, [{ text: oldPayload.telegram, keyboard: oldPayload.keyboard },
-    { to: oldEmail.to, subject: oldEmail.subject, html: oldEmail.html, text: undefined }]);
+  db.notifications.push({ id: "old-email", orderId: "qa-order", event: "ORDER_CREATED", channel: "email", state: "PENDING", payload: structuredClone(oldEmail), attemptCount: 0, nextAttemptAt: new Date() });
+  const updated = { ...fixture(), status: "PROCESSING", novaPoshtaTtn: "99000000000003", comment: "Line 1\nLine 2" };
+  db.orders = [updated];
+  await Promise.all([outbox.recoverNotificationOutbox(new Date(Date.now() + 10000)), outbox.dispatchOrderAcceptanceNotifications("qa-order")]);
+  await outbox.recoverNotificationOutbox(new Date(Date.now() + 10000));
+  const latest = templates.renderNotification("ORDER_CREATED", updated, "ua", "telegram");
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent.find(message => (message as { keyboard?: unknown }).keyboard), { text: latest.telegram, keyboard: latest.telegramKeyboard });
+  assert.deepEqual(sent.find(message => (message as { to?: unknown }).to), { to: oldEmail.to, subject: oldEmail.subject, html: oldEmail.html, text: undefined });
   assert.deepEqual(db.notifications.map(row => row.payload), [oldPayload, oldEmail]);
-  console.log("PASS manager dates: exact UA/EN Kyiv formatting; DST jumps/rollover; created/accepted/paid semantics; COD/Mono keyboards; new outbox timestamps and immutable historical delivery; no resend. All effects mocked.");
+  db.notifications = [];
+  sent.length = 0;
+  settings.telegram.ORDER_CREATED = false;
+  await outbox.enqueueAcceptanceNotifications(db as never, fixture(), "en");
+  await outbox.dispatchOrderAcceptanceNotifications("qa-order");
+  assert.equal(sent.length, 1);
+  assert.equal(db.notifications.find(row => row.channel === "telegram")?.state, "SUPPRESSED");
+  console.log("PASS Kyiv timestamps in UA/EN, removal of redundant acceptance line, Telegram eligibility, current retry, immutable saved payloads and email, concurrent recovery and disabled channel.");
 }
 verify().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => { globalThis.fetch = savedFetch; });

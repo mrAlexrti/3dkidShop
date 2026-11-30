@@ -121,7 +121,7 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
               <div><dt className="text-ink/50">Телефон</dt><dd>{order.customerPhone}</dd></div>
               <div><dt className="text-ink/50">Адреса</dt><dd>{order.shippingAddress}, {order.city}, {order.postalCode}</dd></div>
               <div><dt className="text-ink/50">Оплата</dt><dd>{order.paymentMethod}</dd></div>
-              {order.comment && <div><dt className="text-ink/50">Коментар</dt><dd>{order.comment}</dd></div>}
+              {order.comment && <div><dt className="text-ink/50">{translations[locale].checkout.comment}</dt><dd className="whitespace-pre-wrap">{order.comment}</dd></div>}
             </dl>
           </div>
 

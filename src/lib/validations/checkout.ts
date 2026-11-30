@@ -2,6 +2,8 @@ import { z } from "zod";
 import { translations, type Locale } from "@/lib/i18n";
 import { validPhone } from "@/lib/customer/form-validation";
 
+export const CHECKOUT_COMMENT_LIMIT = 800;
+
 export function getCheckoutSchema(locale: Locale = "ua") {
   const message = translations[locale].checkout.validation;
   return z.object({
@@ -21,7 +23,7 @@ export function getCheckoutSchema(locale: Locale = "ua") {
 
   paymentMethod: z.enum(["card_online", "cash_on_delivery", "pay_on_pickup"], { error: message.paymentMethod }),
 
-  comment: z.string().optional(),
+  comment: z.string().max(CHECKOUT_COMMENT_LIMIT, message.comment).optional(),
 }).superRefine((data, ctx) => {
   if ((data.deliveryType === "np_warehouse" || data.deliveryType === "np_parcel_locker") && !data.npWarehouseRef?.trim()) {
     ctx.addIssue({
@@ -57,7 +59,7 @@ export type CheckoutContact = Pick<CheckoutInput, "customerName" | "customerSurn
 const checkoutFieldKeys = {
   customerName: "name", customerSurname: "surname", customerEmail: "email", customerPhone: "phone",
   npCityName: "city", npCourierAddress: "address", npWarehouseRef: "branch", npWarehouseAddress: "branch",
-  npWarehouseSelection: "branch", deliveryType: "deliveryType", paymentMethod: "paymentMethod",
+  npWarehouseSelection: "branch", deliveryType: "deliveryType", paymentMethod: "paymentMethod", comment: "comment",
 } as const satisfies Partial<Record<keyof CheckoutInput, keyof typeof translations.ua.checkout.validation>>;
 
 export type CheckoutErrorField = keyof typeof checkoutFieldKeys;

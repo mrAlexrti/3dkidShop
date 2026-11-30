@@ -3,7 +3,7 @@ import { isOperationalOrder } from "@/lib/payments/acceptance";
 import { normalizeOrderStage } from "@/lib/status";
 import { emitOrderEvents } from "@/lib/notifications/orders";
 import type { Locale } from "@/lib/i18n";
-import { isCodActionEligible, isGenuineCod, codActionSnapshotWhere } from "./cod-eligibility";
+import { isCodActionEligible, isGenuineCod, isTelegramWorkEligible, codActionSnapshotWhere } from "./cod-eligibility";
 import { isCashOnDelivery } from "@/lib/payments/payment-method";
 
 export type TakeIntoWorkResult = "taken" | "already_processing" | "terminal" | "not_found" | "conflict";
@@ -43,7 +43,10 @@ async function changeOperationalStatus(id: string, target: "PROCESSING" | "CANCE
     if (stage === "PROCESSING") return finish({ result: "already_processing", status: order.status });
     if (stage === "COMPLETED" || stage === "CANCELLED") return finish({ result: "terminal", status: order.status });
     if (!["PENDING", "AWAITING_PAYMENT", "PAID", "SHIPPED", "DELIVERED"].includes(order.status)) return finish({ result: "conflict", status: order.status });
-    const changed = await prisma.order.updateMany({ where: { id, status: order.status, checkoutAcceptance: order.checkoutAcceptance, number: order.number, ...(strictCod ? codActionSnapshotWhere(order) : {}) }, data: { status: target } });
+    if (telegram && !strictCod && !isTelegramWorkEligible(order)) return finish({ result: "ineligible", status: order.status });
+    const eligibility = strictCod ? codActionSnapshotWhere(order) :
+      telegram ? { paymentProvider: order.paymentProvider, paymentStatus: order.paymentStatus, paidAt: order.paidAt } : {};
+    const changed = await prisma.order.updateMany({ where: { id, status: order.status, checkoutAcceptance: order.checkoutAcceptance, number: order.number, ...eligibility }, data: { status: target } });
     if (changed.count !== 1) continue;
     // Identical financial/carrier snapshots emit only the operational event.
     const result = await finish({ result: target === "PROCESSING" ? "taken" : "cancelled", status: target });

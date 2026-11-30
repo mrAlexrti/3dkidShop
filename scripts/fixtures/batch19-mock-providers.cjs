@@ -14,6 +14,8 @@ const jwk = { ...publicKey.export({ format: "jwk" }), kid: "local", alg: "RS256"
 const tokenUrl = "https://oauth2.googleapis.com/token";
 const jwks = "https://www.googleapis.com/oauth2/v3/certs";
 const original = globalThis.fetch;
+const notificationFixture = process.env.BATCH19_NOTIFICATION_FIXTURE === "1";
+const fixturePath = name => join(process.env.BATCH19_QA_DIRECTORY, name);
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
 // The Blob SDK has its own Undici fetch. Restrict that transport too.
 {
@@ -75,8 +77,21 @@ globalThis.fetch = async (input, init) => {
     appendFileSync(process.env.BATCH19_MAIL_LOG, JSON.stringify({ to: message.to, subject: message.subject, html: message.html, text: message.text }) + "\n");
     return Response.json({ id: "mock-resend" });
   }
+  if (notificationFixture && url === "https://api.telegram.org/botlocal-mock-only/sendMessage") {
+    const message = JSON.parse(init.body);
+    if (message.chat_id !== "local-mock-only" || Object.hasOwn(message, "parse_mode")) throw new Error("Invalid synthetic Telegram request");
+    const outcome = readFileSync(fixturePath("telegram-outcome"), "utf8");
+    appendFileSync(fixturePath("telegram.ndjson"), JSON.stringify({ outcome, message }) + "\n");
+    if (outcome === "retry") return Response.json({ ok: false, error_code: 429 }, { status: 429 });
+    if (outcome === "unknown") return Response.json({ ok: false, error_code: 503 }, { status: 503 });
+    return Response.json({ ok: true, result: { message_id: 800 } });
+  }
   if (url === "https://api.novaposhta.ua/v2.0/json/" && process.env.NP_API_KEY === "ops02-mock-only") {
     const { apiKey, modelName, calledMethod, methodProperties } = JSON.parse(init?.body ?? await input.text());
+    if (notificationFixture && apiKey === "ops02-mock-only" && modelName === "InternetDocument" && calledMethod === "save") {
+      appendFileSync(fixturePath("waybills.ndjson"), "{}\n");
+      return Response.json({ success: true, data: [{ IntDocNumber: "99000000000003", Ref: "00000000-0000-4000-8000-000000000099" }] });
+    }
     if (modelName === "TrackingDocument" && calledMethod === "getStatusDocuments" && apiKey === "ops02-mock-only" &&
         init?.method === "POST" && methodProperties.Documents.length === 1 &&
         methodProperties.Documents[0].DocumentNumber === "99000000000001") {
@@ -102,6 +117,9 @@ globalThis.fetch = async (input, init) => {
   }
   if (target.origin === "https://api.monobank.ua" && target.pathname === "/api/merchant/invoice/status" && init?.headers?.["X-Token"] === "local-mock-only") {
     const invoiceId = target.searchParams.get("invoiceId");
+    if (notificationFixture && /^qa-notice-[\da-f]{12}$/.test(invoiceId ?? "")) {
+      return Response.json(JSON.parse(readFileSync(fixturePath(invoiceId + ".json"), "utf8")));
+    }
     if (invoiceId === "qa-reconcile-mono" && init.method === "GET") {
       const status = JSON.parse(readFileSync(join(process.env.BATCH19_QA_DIRECTORY, "qa-invoice.json"), "utf8"));
       return status ? Response.json(status) : Response.json({}, { status: 503 });
@@ -111,6 +129,16 @@ globalThis.fetch = async (input, init) => {
       return Response.json({ invoiceId, reference: "pay_" + (en ? "e" : "a").repeat(32), status: en ? "created" : "expired",
         amount: 10000, ccy: 980, modifiedDate: new Date().toISOString() });
     }
+  }
+  if (notificationFixture && url === "https://api.monobank.ua/api/merchant/invoice/create" && init?.headers?.["X-Token"] === "local-mock-only") {
+    const body = JSON.parse(init.body);
+    const reference = body.merchantPaymInfo.reference;
+    const invoiceId = "qa-notice-" + createHash("sha256").update(reference).digest("hex").slice(0, 12);
+    if (body.ccy !== 980 || body.paymentType !== "debit") throw new Error("Invalid synthetic invoice");
+    const result = new URL(body.redirectUrl);
+    if (result.origin !== "https://checkout.example.test" || result.pathname !== "/checkout/success") throw new Error("Invalid synthetic redirect");
+    appendFileSync(fixturePath("invoices.ndjson"), JSON.stringify({ invoiceId, reference, amount: body.amount, resultPath: result.pathname + result.search }) + "\n");
+    return Response.json({ invoiceId, pageUrl: "https://pay.mbnk.biz/" + invoiceId });
   }
   if (url === "https://api.monobank.ua/api/merchant/pubkey" && init?.headers?.["X-Token"] === "local-mock-only") {
     const key = readFileSync(join(process.env.BATCH19_QA_DIRECTORY, "qa-mono-public.pem")).toString("base64");

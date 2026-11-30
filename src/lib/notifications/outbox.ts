@@ -50,16 +50,16 @@ async function dispatchDueNotifications(now: Date, orderId?: string) {
     where: { ...(orderId ? { orderId, event: "ORDER_CREATED" } : {}), state: { in: ["PENDING", "RETRY"] }, nextAttemptAt: { lte: now } },
     orderBy: [{ nextAttemptAt: "asc" }, { createdAt: "asc" }], take: 3,
   });
-  let sent = 0; let unknown = 0; let retried = 0; let emailSent = false;
-  for (const row of due) {
+  const attempts = await Promise.allSettled(due.map(async row => {
     const dispatchId = randomUUID();
     const claimed = await prisma.orderNotification.updateMany({
       where: { id: row.id, state: row.state, nextAttemptAt: row.nextAttemptAt, attemptCount: row.attemptCount },
-      data: { state: "SENDING", dispatchId, leaseUntil: new Date(now.getTime() + 60000), nextAttemptAt: null, attemptCount: row.attemptCount + 1 },
+      data: { state: "SENDING", dispatchId, leaseUntil: new Date(Date.now() + 60000), nextAttemptAt: null, attemptCount: row.attemptCount + 1 },
     });
-    if (claimed.count !== 1) continue;
+    if (claimed.count !== 1) return;
     let result: DeliveryResult;
     let suppressed = false;
+    let failureCode = "SETTINGS_UNAVAILABLE";
     // Failure before transport is definitely unsent. Once a send starts, thrown
     // errors have ambiguous delivery; do not guess from a timeout or HTTP 5xx.
     try {
@@ -70,13 +70,19 @@ async function dispatchDueNotifications(now: Date, orderId?: string) {
         suppressed = true; result = { sent: false, reason: "CHANNEL_DISABLED", outcome: "permanent" };
       } else {
         const payload = row.payload as unknown as Payload;
+        let message;
+        if (row.channel === "telegram") {
+          failureCode = "ORDER_PAYLOAD_UNAVAILABLE";
+          const order = await prisma.order.findUniqueOrThrow({ where: { id: row.orderId }, include: { items: true } });
+          message = renderNotification("ORDER_CREATED", order, "ua", "telegram");
+        }
         try {
-          result = row.channel === "telegram"
-            ? await sendTelegramMessage(payload.telegram, payload.keyboard)
+          result = message
+            ? await sendTelegramMessage(message.telegram, message.telegramKeyboard)
             : await sendEmail({ to: payload.to, subject: payload.subject, html: payload.html, text: payload.text });
         } catch { result = { sent: false, reason: "TRANSPORT_UNKNOWN", outcome: "unknown" }; }
       }
-    } catch { result = { sent: false, reason: "SETTINGS_UNAVAILABLE", outcome: "retry" }; }
+    } catch { result = { sent: false, reason: failureCode, outcome: "retry" }; }
     const retry = !result.sent && result.outcome === "retry" && row.attemptCount < 7;
     const state = result.sent ? "SENT" : suppressed ? "SUPPRESSED" : retry ? "RETRY" : "UNKNOWN";
     const saved = await prisma.orderNotification.updateMany({
@@ -90,12 +96,16 @@ async function dispatchDueNotifications(now: Date, orderId?: string) {
       },
     });
     // A failed receipt write leaves SENDING and later UNKNOWN. Never re-send here.
-    if (saved.count !== 1) continue;
-    if (state === "SENT") {
+    if (saved.count === 1) return { state, channel: row.channel };
+  }));
+  let sent = 0; let unknown = 0; let retried = 0; let emailSent = false;
+  for (const attempt of attempts) {
+    if (attempt.status === "rejected") throw new Error("OUTBOX_PERSISTENCE_UNAVAILABLE");
+    if (attempt.value?.state === "SENT") {
       sent++;
-      emailSent ||= row.channel === "email";
-    } else if (state === "RETRY") retried++;
-    else if (state === "UNKNOWN") unknown++;
+      emailSent ||= attempt.value.channel === "email";
+    } else if (attempt.value?.state === "RETRY") retried++;
+    else if (attempt.value?.state === "UNKNOWN") unknown++;
   }
   return { sent, unknown, retried, emailSent };
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import bcrypt from "bcryptjs";
 import { profileNavigation } from "../perf/browser.mjs";
@@ -465,6 +465,138 @@ export async function runCase(id, browser) {
     await textIncludes("Refresh shipment status", "#admin-content");
     assert.equal(await dashboard("Confirmed collections"), initialCollection);
     return pass("Authenticated bilingual admin controls used only stored references and fixture lookup methods. Full refund and exact COD changed confirmed collections once, delivered and mismatched COD did not, and repeats preserved history.");
+  }
+
+  if (id === "NOTIFICATION-FINAL") {
+    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const put = (name, value) => writeFileSync(join(process.env.BATCH19_QA_DIRECTORY, name), value);
+    const log = name => {
+      try { return readFileSync(join(process.env.BATCH19_QA_DIRECTORY, name), "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)); }
+      catch (error) { if (error.code === "ENOENT") return []; throw error; }
+    };
+    put("qa-mono-public.pem", publicKey.export({ type: "spki", format: "pem" }));
+    const telegram = () => log("telegram.ndjson").map(entry => entry.message);
+    const row = name => db.order.findFirstOrThrow({ where: { customerName: name + " Fixture" }, include: { notifications: true } });
+    const send = async order => {
+      const body = JSON.stringify(evidence(order));
+      return fetch(origin + "/api/payments/mono/webhook", { method: "POST",
+        headers: { "x-sign": sign("sha256", Buffer.from(body), privateKey).toString("base64") }, body });
+    };
+    const paymentTime = new Date().toISOString();
+    const evidence = order => ({ invoiceId: order.paymentInvoiceId, reference: order.paymentReference,
+      amount: Number(order.total) * 100, ccy: 980, status: "success", modifiedDate: paymentTime });
+    const recover = () => fetch(origin + "/api/cron/payments", { headers: { Authorization: "Bearer local-mock-only" } });
+    const state = (order, channel) => order.notifications.find(notice => notice.channel === channel)?.state;
+    const attempt = async ({ name, locale, signedIn, online, comment, email, restore }) => {
+      await localized(locale === "ua" ? 390 : 1280, locale);
+      if (signedIn) await auth(name.toLowerCase().replaceAll(" ", "-"));
+      await addFixtureProduct();
+      await go("/checkout");
+      const input = "#checkout-comment";
+      await waitFor(input);
+      assert.equal(await read(input, "value"), "");
+      assert.equal(await read(input, "maxLength"), 800);
+      if (comment) await fill(input, comment);
+      if (restore) {
+        await go("/catalog");
+        await go("/checkout");
+        await until(async () => await read(input, "value") === comment, "restored comment");
+      }
+      assert.equal(await read(input, "value"), comment);
+      await fill("#customerName", name);
+      await fill("#customerSurname", "Fixture");
+      await fill("#customerPhone", "0501112222");
+      if (email !== undefined) await fill("#customerEmail", email);
+      await fill("#np-city", "Synthetic");
+      await clickLabel("Synthetic City");
+      await fill("#np-warehouse", "Branch");
+      await clickLabel("Synthetic Branch");
+      const choices = "#checkout-payment-options button";
+      if (!online) await click(choices + ":nth-child(2)");
+      assert.deepEqual(await evaluate(`[...document.querySelectorAll("${choices}")].map(el => el.getAttribute("aria-pressed"))`), online ? ["true", "false"] : ["false", "true"]);
+      await submit(".sf-checkout-form");
+      if (online) await until(() => evaluate('location.hostname === "pay.mbnk.biz" && document.body.innerText.includes("Synthetic hosted payment")'), "mocked hosted invoice handoff");
+      else await path("/checkout/success");
+      const order = await row(name);
+      assert.equal(Boolean(order.customerId), signedIn);
+      assert.equal(order.comment ?? "", comment);
+      assert.equal(order.checkoutAcceptance, online ? "PROVISIONAL" : "ACCEPTED");
+      assert.equal(order.notifications.length, online ? 0 : 2);
+      return order;
+    };
+
+    const literal = "Тест <b> & *literal*\nДругий рядок";
+    const maximum = "x".repeat(798) + "\nQ";
+    put("telegram-outcome", "retry");
+    const guestOnline = await attempt({ name: "Guest Online", locale: "ua", signedIn: false, online: true,
+      comment: literal, email: "guest-online@example.test", restore: true });
+    assert.deepEqual((await Promise.all([send(guestOnline), send(guestOnline)])).map(r => r.status), [200, 200]);
+    const accepted = await row("Guest Online");
+    assert.equal(accepted.checkoutAcceptance, "ACCEPTED");
+    assert.equal(accepted.paymentStatus, "PAID");
+    assert.equal(state(accepted, "telegram"), "RETRY");
+    assert.equal(state(accepted, "email"), "SENT");
+    assert.equal(telegram().filter(m => m.text.includes(literal)).length, 1);
+    assert.equal(await db.order.count({ where: { paymentInvoiceId: accepted.paymentInvoiceId } }), 1);
+    const resultPath = log("invoices.ndjson").find(invoice => invoice.invoiceId === accepted.paymentInvoiceId).resultPath;
+    await go(resultPath);
+    await until(() => evaluate('JSON.parse(localStorage.getItem("stikr-cart-v2"))?.state?.items?.length === 0'), "paid guest cart cleared");
+    const orderUrl = "/admin/orders/" + accepted.id;
+    await admin();
+    await go(orderUrl);
+    assert.equal(await read("dd.whitespace-pre-wrap", "textContent"), literal);
+    assert.equal(await evaluate("!!document.querySelector('dd.whitespace-pre-wrap b')"), false);
+    await clickLabel("Взяти в роботу", "#admin-content button");
+    await until(async () => (await row("Guest Online")).status === "PROCESSING", "admin takes in work");
+    await clickLabel("Створити ТТН", "#admin-content button");
+    await until(async () => (await row("Guest Online")).novaPoshtaTtn === "99000000000003", "mock waybill saved");
+    assert.equal(log("waybills.ndjson").length, 1);
+    await db.orderNotification.updateMany({ where: { orderId: accepted.id, channel: "telegram" }, data: { nextAttemptAt: new Date(0) } });
+    put("telegram-outcome", "sent");
+    assert.deepEqual((await Promise.all([recover(), recover(), send(guestOnline)])).map(r => r.status), [200, 200, 200]);
+    assert.equal(state(await row("Guest Online"), "telegram"), "SENT");
+    const initial = telegram().filter(m => m.text.includes(literal));
+    assert.equal(initial.length, 2);
+    const current = initial.at(-1);
+    assert.match(current.text, /Замовлення в роботі/);
+    assert.match(current.text, /Створено ТТН/);
+    assert.match(current.text, /99000000000003/);
+    assert.match(current.text, /Створено: /);
+    assert.match(current.text, /Оплату підтверджено: /);
+    assert.doesNotMatch(current.text, /Прийнято після оплати/);
+    assert.deepEqual(current.reply_markup.inline_keyboard.flat().map(button => new URL(button.url).pathname), [orderUrl]);
+    assert.equal(browser.currentMail().filter(m => m.to === "guest-online@example.test").length, 1);
+
+    const guestCod = await attempt({ name: "Guest Cod", locale: "en", signedIn: false, online: false, comment: "", email: "" });
+    assert.equal(state(guestCod, "telegram"), "SENT");
+    assert.equal(state(guestCod, "email"), "SUPPRESSED");
+    assert.doesNotMatch(telegram().at(-1).text, /Коментар клієнта|Оплату підтверджено/);
+    assert.equal(telegram().at(-1).reply_markup.inline_keyboard[0].length, 2);
+    const signedOnline = await attempt({ name: "Account Online", locale: "en", signedIn: true, online: true,
+      comment: maximum, email: "qa-delivery-failure@example.test", restore: true });
+    put(signedOnline.paymentInvoiceId + ".json", JSON.stringify(evidence(signedOnline)));
+    await db.order.update({ where: { id: signedOnline.id }, data: { paymentNextCheckAt: new Date(0) } });
+    assert.deepEqual((await Promise.all([recover(), send(signedOnline)])).map(r => r.status), [200, 200]);
+    const paid = await row("Account Online");
+    assert.equal(state(paid, "telegram"), "SENT");
+    assert.equal(state(paid, "email"), "UNKNOWN");
+    assert.equal(telegram().filter(m => m.text.includes(maximum)).length, 1);
+    assert.ok(telegram().find(m => m.text.includes(maximum)).reply_markup.inline_keyboard.flat().some(button => button.callback_data));
+    await go("/admin/orders/" + paid.id);
+    assert.equal(await read("dd.whitespace-pre-wrap", "textContent"), maximum);
+    await browser.signOut();
+    put("telegram-outcome", "unknown");
+    const authCod = await attempt({ name: "Account Cod", locale: "ua", signedIn: true, online: false,
+      comment: "Однорядковий <tag>", email: "account-cod@example.test" });
+    assert.equal(state(authCod, "telegram"), "UNKNOWN");
+    assert.equal(state(authCod, "email"), "SENT");
+    const sentBefore = telegram().length;
+    await recover();
+    assert.equal(telegram().length, sentBefore);
+    await go("/admin/orders/" + authCod.id);
+    assert.equal(await read("dd.whitespace-pre-wrap", "textContent"), "Однорядковий <tag>");
+    assert.equal(log("invoices.ndjson").length, 2);
+    return pass("Four real browser checkout submissions through local mocked providers. Verified comment restoration and persistence, delayed/duplicate paid callbacks, immediate and recovered sends, fresh TTN and stages, keyboard eligibility, channel isolation, and no UNKNOWN resend.");
   }
 
   if (id === "PAY-07") {

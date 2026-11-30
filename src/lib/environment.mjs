@@ -64,7 +64,9 @@ function validateOrdinaryUrl(url) {
 
 /** @param {NodeJS.ProcessEnv} env @param {unknown} sandbox */
 function isolatedProviders(env, sandbox) {
-  if (value(env, "ONLINE_PAYMENT_MODE") !== "disabled" || value(env, "PRODUCT_MEDIA_CLEANUP_ENABLED") !== "false" ||
+  const mockedOnlineAcceptance = sandbox === "regression" && value(env, "OPS02_MODE") === "local" &&
+    value(env, "BATCH19_NOTIFICATION_FIXTURE") === "1" && value(env, "MONO_ACQUIRING_TOKEN") === "local-mock-only";
+  if ((!mockedOnlineAcceptance && value(env, "ONLINE_PAYMENT_MODE") !== "disabled") || value(env, "PRODUCT_MEDIA_CLEANUP_ENABLED") !== "false" ||
       value(env, "TEST_MODE") === "1") throw new Error("OPS02_ISOLATED_PROVIDER_CONFIGURATION_REQUIRED");
   for (const key of liveIntegrationKeys) {
     const setting = value(env, key);

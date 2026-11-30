@@ -3,7 +3,7 @@
 import { useForm, useWatch } from "react-hook-form";
 import type { Control, FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { checkoutFieldMessage, getCheckoutSchema, type CheckoutErrorField, type CheckoutInput } from "@/lib/validations/checkout";
+import { CHECKOUT_COMMENT_LIMIT, checkoutFieldMessage, getCheckoutSchema, type CheckoutErrorField, type CheckoutInput } from "@/lib/validations/checkout";
 import { Button } from "@/components/ui/button";
 import { CartAmount } from "@/components/cart/cart-readiness";
 import { refreshAccountCart, useCartStore } from "@/store/cart-store";
@@ -13,7 +13,7 @@ import { onlineCheckoutKey, rememberCheckoutResult, checkoutRetrySource } from "
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
-import { useState, useMemo, useRef } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import { Clock, HeartHandshake, MapPin, Loader2, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -86,8 +86,14 @@ const fieldTargets = {
   customerName: "#customerName", customerSurname: "#customerSurname", customerPhone: "#customerPhone", customerEmail: "#customerEmail",
   deliveryType: ".sf-delivery-options button", npCityName: "#np-city", npWarehouseRef: "#np-warehouse",
   npWarehouseAddress: "#np-warehouse", npWarehouseSelection: "#np-warehouse", npCourierAddress: "#np-courier",
-  paymentMethod: "#checkout-payment-options button",
+  paymentMethod: "#checkout-payment-options button", comment: "#checkout-comment",
 } satisfies Record<CheckoutErrorField, string>;
+
+const commentDraftKey = "3dkid:checkout-comment";
+function commentDraftContext() {
+  const cart = useCartStore.getState();
+  return { scope: cart.accountScope, revision: cart.checkoutRevision };
+}
 
 export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled: boolean; contact?: import("@/lib/validations/checkout").CheckoutContact }) {
   const { t, locale } = useLangStore();
@@ -128,6 +134,16 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
   const deliveryType = useWatch({ control, name: "deliveryType" });
   const npCityRef    = useWatch({ control, name: "npCityRef" }) ?? "";
   const warehouseDeliveryType = deliveryType === "np_parcel_locker" ? "np_parcel_locker" : "np_warehouse";
+  const comment = register("comment");
+
+  useEffect(() => {
+    const { scope, revision } = commentDraftContext();
+    try {
+      const draft = JSON.parse(sessionStorage.getItem(commentDraftKey) ?? "null");
+      if (scope !== undefined && draft?.scope === scope && draft?.revision === revision &&
+          typeof draft.comment === "string" && draft.comment.length <= CHECKOUT_COMMENT_LIMIT) setValue("comment", draft.comment);
+    } catch { /* The form still works if tab storage is unavailable. */ }
+  }, [setValue]);
 
   function pickCity(c: NPCity) {
     clearErrors(["npWarehouseRef", "npWarehouseAddress", "npWarehouseSelection"]);
@@ -199,6 +215,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
           window.location.assign(result.payment.pageUrl);
           return;
         }
+        try { sessionStorage.removeItem(commentDraftKey); } catch { /* Storage is optional. */ }
         if (data.paymentMethod === "card_online") { router.push(result.resultUrl); return; }
         if (!proof && useCartStore.getState().accountScope === null && useCartStore.getState().checkoutRevision === checkoutRevision && useCartStore.getState().items === items) clear();
         toast.success(result.emailSent ? c.feedback.emailed : c.feedback.created);
@@ -468,11 +485,23 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
           <span className={NUM_STYLES}>4</span> {c.comment}
         </h2>
         <textarea
-          aria-label={c.comment} placeholder={c.commentHint}
+          id="checkout-comment" aria-label={c.comment} placeholder={c.commentHint}
+          maxLength={CHECKOUT_COMMENT_LIMIT} {...errorAttributes("checkout-comment-error", !!errors.comment)}
           rows={3}
           className={inp}
-          {...register("comment")}
+          {...comment}
+          onChange={(event) => {
+            void comment.onChange(event);
+            const context = commentDraftContext();
+            if (context.scope === undefined) return;
+            try {
+              const value = event.target.value;
+              if (value) sessionStorage.setItem(commentDraftKey, JSON.stringify({ ...context, comment: value }));
+              else sessionStorage.removeItem(commentDraftKey);
+            } catch { /* Keep the entered value in the active form. */ }
+          }}
         />
+        {errors.comment && <p id="checkout-comment-error" role="alert" className="mt-1 text-xs text-pink-600">{errorText("comment")}</p>}
       </section>
 
       <div className="sf-checkout-information">

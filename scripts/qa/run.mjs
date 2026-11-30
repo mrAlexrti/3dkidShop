@@ -61,7 +61,7 @@ const browserCases = selected.filter(row => row.group === "focused").map(row => 
 const fixtureCases = selected.filter(row => row.group === "fixture").map(row => row.id);
 const accountOnly = selected.every(row => row.group === "account-security" ||
   (row.group === "focused" && ["auth", "account"].includes(row.area)));
-const needsCommerceFixture = selected.some(row => !["UX-15-16", "PRELAUNCH-02", "UX-17-18", "FINAL-RECONCILIATION", "FINAL-GALLERY", "EXTENDED-SIZE"].includes(row.id));
+const needsCommerceFixture = selected.some(row => !["UX-15-16", "PRELAUNCH-02", "UX-17-18", "FINAL-RECONCILIATION", "FINAL-GALLERY", "EXTENDED-SIZE", "NOTIFICATION-FINAL"].includes(row.id));
 // Existing shared journeys are integration groups. Filtering retains every assertion in the group.
 const childArgs = ["scripts/rehearse-batch19-customer-account.mjs", ...(!accountOnly && needsCommerceFixture ? ["--commerce-regression"] : []), "--ux07", "--seo01", "--brand01a",
   `--qa-run=${run}`, `--qa-stages=${stages.join(",")}`, `--qa-cases=${browserCases.join(",")}`, `--qa-fixtures=${fixtureCases.join(",")}`];

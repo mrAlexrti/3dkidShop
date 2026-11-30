@@ -51,7 +51,15 @@ const env = { ...safeEnv, DATABASE_URL: "postgresql://unused@127.0.0.1:1/unused"
   ADMIN_PASSWORD_HASH: bcrypt.hashSync("isolated-admin-password", "$2a$10$......................"), BATCH19_MAIL_LOG: join(directory, "mail.ndjson"),
   BATCH19_QA_DIRECTORY: directory, BATCH19_QA_MARKER: marker, VERCEL: "", VERCEL_ENV: "" };
 env.PGSSLMODE = "disable";
-if (qaCases.some(id => id.startsWith("DEL-") || id === "UX-15-16" || id === "FINAL-RECONCILIATION")) env.NP_API_KEY = "ops02-mock-only";
+if (qaCases.some(id => id.startsWith("DEL-") || id === "UX-15-16" || id === "FINAL-RECONCILIATION" || id === "NOTIFICATION-FINAL")) env.NP_API_KEY = "ops02-mock-only";
+if (qaCases.includes("NOTIFICATION-FINAL")) {
+  Object.assign(env, {
+    BATCH19_NOTIFICATION_FIXTURE: "1", ONLINE_PAYMENT_MODE: "live", SITE_URL: "https://checkout.example.test",
+    TELEGRAM_BOT_TOKEN: "local-mock-only", TELEGRAM_ADMIN_CHAT_ID: "local-mock-only",
+    NP_SENDER_REF: "local-mock-only", NP_CONTACT_SENDER_REF: "local-mock-only", NP_SENDER_CITY_REF: "local-mock-only",
+    NP_SENDER_ADDRESS_REF: "local-mock-only", NP_SENDER_PHONE: "0500000000",
+  });
+}
 writeFileSync(env.BATCH19_MAIL_LOG, "");
 
 function run(file, args, options = {}) {
@@ -149,6 +157,7 @@ try {
   // Exercise only the shipment columns already writable in the OPS baseline.
   if (qaCases.includes("FINAL-RECONCILIATION")) await sql(["-c", `GRANT UPDATE ("novaPoshtaStatus","novaPoshtaStatusCode","novaPoshtaDeliveredAt",
     "novaPoshtaCodStatus","novaPoshtaCodStatusCode","novaPoshtaCodAmount","novaPoshtaSyncedAt","novaPoshtaError") ON public."Order" TO app_3dkid`]);
+  if (qaCases.includes("NOTIFICATION-FINAL")) await sql(["-c", `GRANT UPDATE ("novaPoshtaStatus","novaPoshtaStatusCode","novaPoshtaTtn","novaPoshtaTtnRef","novaPoshtaCreatedAt","novaPoshtaError") ON public."Order" TO app_3dkid`]);
   // Match the existing Site Content permissions for the isolated admin editor test.
   if (ux07 || favicon) await sql(["-c", 'GRANT INSERT, UPDATE, DELETE ON public."SiteContent" TO app_3dkid']);
   await file("docs/release/batch-1.8.1-filaments.sql", ["-c", "SET batch181.reviewed_execution='filaments-reviewed'"]);
@@ -244,6 +253,7 @@ try {
   const origin = `http://${ux07 ? "localhost" : "127.0.0.1"}:${appPort}`;
   Object.assign(env, { CUSTOMER_AUTH_ORIGIN: origin, AUTH_URL: origin, NEXTAUTH_URL: origin, NEXT_PUBLIC_SITE_URL: origin, BATCH19_APP_ORIGIN: origin });
   const sourceTests = { ...env, BATCH19_MAIL_LOG: "", BATCH19_APP_ORIGIN: "", BLOB_READ_WRITE_TOKEN: "",
+    ONLINE_PAYMENT_MODE: "disabled", TELEGRAM_BOT_TOKEN: "", TELEGRAM_ADMIN_CHAT_ID: "",
     MONO_ACQUIRING_TOKEN: "", RESEND_API_KEY: "", CUSTOMER_GOOGLE_CLIENT_ID: "", CUSTOMER_GOOGLE_CLIENT_SECRET: "", NP_API_KEY: "", CRON_SECRET: "" };
   // Source-module tests stub the provider functions themselves. They still receive a verified local datasource.
   const sourceChecks = [

@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { isCashOnDelivery } from "../payments/payment-method";
 import { isOperationalOrder } from "../payments/acceptance";
-import type { StatusSnapshot } from "../status";
+import { normalizeOrderStage, normalizePaymentStage, type StatusSnapshot } from "../status";
 
 type CodSnapshot = StatusSnapshot & {
   number?: string | null; checkoutAcceptance?: string; paymentInvoiceId?: string | null;
@@ -11,6 +11,12 @@ type CodSnapshot = StatusSnapshot & {
 
 export function isGenuineCod(order: CodSnapshot) {
   return isCashOnDelivery(order.paymentMethod) && order.paymentProvider == null && order.paymentInvoiceId == null;
+}
+
+export function isTelegramWorkEligible(order: CodSnapshot) {
+  return isOperationalOrder(order) && normalizeOrderStage(order.status) === "NEW" &&
+    ["PENDING", "AWAITING_PAYMENT", "PAID", "SHIPPED", "DELIVERED"].includes(order.status) &&
+    (!order.paymentProvider || normalizePaymentStage(order) === "PAID");
 }
 
 // Pickup address/branch and quoted COD amount are checkout data, not fulfillment.

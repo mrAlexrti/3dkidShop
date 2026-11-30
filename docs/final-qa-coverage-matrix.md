@@ -116,3 +116,14 @@ The original rows above retain the findings on the deployed baseline. These cand
 | 05.07 / FQA-COD-01 | Stored-waybill admin refresh updates delivery and conditionally records exact COD collection. Missing, mismatched, deleted/returned, concurrent and repeat evidence remain guarded. | PASS — newly executed | Isolated carrier source fixtures and restricted-role admin browser scenario. Existing REV-01 metric checked between phases. |
 | 05.07 / FQA-COD-01 | The merchant's live tracking feed actually supplies a reliable explicit collection status with a usable matching amount. | MANUAL REQUIRED | M06. Require matched live NovaPay evidence. If the feed cannot supply the necessary facts, store-side COD reconciliation remains blocked. |
 | 04.07 / M04 and 05.09 / M05–M06 | Live cabinet operations, buyer collection, refund credit and merchant settlement or remittance. | MANUAL REQUIRED | The same approved online and COD test orders. See the [operator checklist](final-qa-operator-checklist.md). |
+
+## FINAL-QA-FIX-03
+
+| Scenario | Result | Evidence |
+| --- | --- | --- |
+| FQA-UX-01 extended Kiki size order | PASS — prior public verification | Both languages on Production `17f1dcc5a240bb55a1984b9b0c21c731d98fd757`. The earlier failed operator spot check is retained above. |
+| FQA-UX-02 inline and fullscreen GIF | PASS — operator reported | Previously accepted in Production. |
+| M03.2 payment confirmation and waybill creation | PARTIAL — operator reported | Live payment and TTN for order 0003 only. These facts do not close Telegram, email, settlement, refund, or the separate COD checks. |
+| FQA-NOT-01/02/03/04 on the incident baseline | FAIL — operator reported | Missing comment in admin and Telegram, stale statuses and work action, and initial Telegram around eight minutes after payment. [Local investigation](final-qa-fix-03.md) |
+| FQA-NOT-01/02/03/04/05 candidate | PASS — newly executed, isolated | Edge run `292a6ade-b742-4998-8036-753aa2c035b1`, restricted-role checks and focused source fixtures. The historical order's missing comment and exact dispatch cause remain unconfirmed. [Implementation and run evidence](final-qa-fix-03.md) |
+| Paid/COD Telegram and email delivery, payment settlement, refund, COD collection/remittance, fiscal acceptance | MANUAL REQUIRED | Continue the controlled operator sequence after a separately approved release. [Operator checklist](final-qa-operator-checklist.md) |

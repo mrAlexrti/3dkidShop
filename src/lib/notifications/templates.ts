@@ -5,11 +5,11 @@ import { normalizedStatuses, type StatusSnapshot } from "@/lib/status";
 import { readServerEnv } from "@/lib/server-env";
 import type { NotificationEvent, NotificationChannel } from "./events";
 import { orderWorkCallback, codOrderCallback } from "./telegram-actions";
-import { isCodActionEligible, isGenuineCod } from "@/lib/orders/cod-eligibility";
+import { isCodActionEligible, isGenuineCod, isTelegramWorkEligible } from "@/lib/orders/cod-eligibility";
 import { formatManagerDateTime } from "@/lib/date-time";
 import type { TelegramInlineKeyboard } from "./telegram";
 import { formatOrderReference } from "@/lib/order-reference";
-import { DELIVERY_LABELS } from "@/lib/validations/checkout";
+import { CHECKOUT_COMMENT_LIMIT, DELIVERY_LABELS } from "@/lib/validations/checkout";
 import { renderBrandedEmail, type EmailTone } from "./branded-email";
 
 type Money = number | string | { toString(): string };
@@ -34,7 +34,6 @@ function siteUrl() {
 
 const telegramBodyLimit = 3600;
 const telegramMessageLimit = 4096;
-const telegramCommentLimit = 800;
 
 function truncateTelegramText(text: string, limit: number) {
   if (text.length <= limit) return text;
@@ -58,7 +57,7 @@ export function renderNotification(event: NotificationEvent, order: OrderForNoti
           { text: translations[locale].statuses.cod.confirm, callback_data: codOrderCallback(order.id, "confirm") },
           { text: translations[locale].statuses.cod.cancel, callback_data: codOrderCallback(order.id, "cancel") },
         ]] : []
-        : [[{ text: work.take, callback_data: orderWorkCallback(order.id) }]]),
+        : isTelegramWorkEligible(order) ? [[{ text: work.take, callback_data: orderWorkCallback(order.id) }]] : []),
       [{ text: work.open, url: adminUrl }],
     ],
   } : undefined;
@@ -73,13 +72,13 @@ export function renderNotification(event: NotificationEvent, order: OrderForNoti
   const context = [
     reference, `${t.total}: ${total}`,
     order.createdAt ? `${t.created}: ${formatManagerDateTime(order.createdAt, locale)}` : null,
-    order.paymentProvider === "mono" && order.acceptedAt ? `${t.accepted}: ${formatManagerDateTime(order.acceptedAt, locale)}` : null,
+    channel !== "telegram" && order.paymentProvider === "mono" && order.acceptedAt ? `${t.accepted}: ${formatManagerDateTime(order.acceptedAt, locale)}` : null,
     order.paymentProvider && order.paidAt ? `${t.paid}: ${formatManagerDateTime(order.paidAt, locale)}` : null,
     labels.order, channel === "telegram" && event === "ORDER_CREATED" && order.checkoutAcceptance === "ACCEPTED" && order.paymentProvider === "mono" && order.paymentStatus === "PAID" && order.paidAt ? `${translations[locale].statuses.fields.payment}: ${t.paymentReceived}` : labels.payment, labels.delivery,
     order.novaPoshtaTtn ? `${t.tracking}: ${order.novaPoshtaTtn}` : null,
   ].filter((line): line is string => Boolean(line));
   const comment = channel === "telegram" && event === "ORDER_CREATED" ? order.comment?.trim().replace(/\r\n?/g, "\n") : "";
-  const commentSection = comment ? `\n\n${t.customerComment}:\n${truncateTelegramText(comment, telegramCommentLimit)}` : "";
+  const commentSection = comment ? `\n\n${t.customerComment}:\n${truncateTelegramText(comment, CHECKOUT_COMMENT_LIMIT)}` : "";
   const telegramFooter = `\n${adminUrl}`;
   const telegramBody = [title, ...context, order.customerName, order.customerPhone, order.city, order.shippingAddress,
     ...items.map(({ name, quantity }) => `${name} × ${quantity}`)].join("\n");

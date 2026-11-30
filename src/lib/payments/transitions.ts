@@ -7,7 +7,7 @@ import { emitOrderEvents } from "@/lib/notifications/orders";
 import { INVOICE_INITIALIZING, INVOICE_INVALIDATED, isUnacceptedOnlineOrder } from "@/lib/payments/initialization-state";
 import { paymentReferenceWhere } from "./acceptance";
 import { allocateOrderNumber, isOrderNumberCollision } from "@/lib/order-number";
-import { enqueueAcceptanceNotifications } from "@/lib/notifications/outbox";
+import { dispatchOrderAcceptanceNotifications, enqueueAcceptanceNotifications } from "@/lib/notifications/outbox";
 import { lockCustomer } from "@/lib/customer/session";
 import { consumePaidCart } from "@/lib/customer/cart";
 
@@ -35,7 +35,13 @@ function unfulfilled(order: Order) {
 
 async function dispatch(transition: Transition | null) {
   if (!transition) return;
-  if (transition.before.checkoutAcceptance !== "ACCEPTED" && transition.after.checkoutAcceptance === "ACCEPTED") return;
+  if (transition.before.checkoutAcceptance !== "ACCEPTED" && transition.after.checkoutAcceptance === "ACCEPTED") {
+    // Await the bounded transport attempts after commit. A failed send cannot
+    // roll back acceptance, and the host cannot end this request mid-task.
+    try { await dispatchOrderAcceptanceNotifications(transition.after.id); }
+    catch { console.warn("Payment accepted; immediate outbox dispatch unavailable."); }
+    return;
+  }
   if (isUnacceptedOnlineOrder(transition.before) || isUnacceptedOnlineOrder(transition.after)) return;
   try { await emitOrderEvents(transition.before, transition.after); }
   catch { console.warn("Payment saved; notification delivery unavailable."); }
