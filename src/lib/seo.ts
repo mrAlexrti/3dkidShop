@@ -18,9 +18,10 @@ export function resolveSeo(content: StorefrontContent, locale: Locale) {
   };
 }
 
-export function pageSeo({ seo, path, locale, title, description, image = seo.image, home = false, noindex = false }: {
+export function pageSeo({ seo, path, locale, title, description, image = seo.image, home = false, noindex = false, alternateLocale }: {
   seo: ReturnType<typeof resolveSeo>; path: string; locale: Locale; title: string; description: string;
   image?: { url: string; alt: string; width?: number; height?: number } | null; home?: boolean; noindex?: boolean;
+  alternateLocale?: "uk_UA" | "en_US";
 }): Metadata {
   const url = new URL(path, siteOrigin).href;
   const shareTitle = home || title === seo.name ? title : `${title} | ${seo.name}`;
@@ -30,7 +31,7 @@ export function pageSeo({ seo, path, locale, title, description, image = seo.ima
     alternates: { canonical: url },
     ...(noindex ? { robots: { index: false, follow: true } } : {}),
     openGraph: { type: "website", title: shareTitle, description, url, siteName: seo.name,
-      locale: locale === "ua" ? "uk_UA" : "en_US", ...(image ? { images: [image] } : {}) },
+      locale: locale === "ua" ? "uk_UA" : "en_US", alternateLocale, ...(image ? { images: [image] } : {}) },
     twitter: { card: image ? "summary_large_image" : "summary", title: shareTitle, description, ...(image ? { images: [image] } : {}) },
   };
 }

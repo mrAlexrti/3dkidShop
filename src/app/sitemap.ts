@@ -18,7 +18,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const entry = (pathname: string) => ({ url: new URL(pathname, siteOrigin).href });
 
   return [
-    ...["/", "/catalog", "/about", "/delivery-payment"].map(entry),
+    ...["/", "/catalog", "/about", "/delivery-payment", "/privacy"].map(entry),
     ...categories.map(category => entry(catalogPath(category.slug))),
     ...products.map((p) => ({
       ...entry(productPath(p.slug)),

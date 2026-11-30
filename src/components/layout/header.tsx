@@ -26,7 +26,7 @@ export function Header({ categories }: { categories: CategoryTreeNode[] }) {
   const { locale, t } = useLangStore();
   const isHome = pathname === "/";
   const isAccount = pathname === "/account" || pathname.startsWith("/account/");
-  const isInformationPage = pathname === "/about" || pathname === "/delivery-payment";
+  const isInformationPage = pathname === "/about" || pathname === "/delivery-payment" || pathname === "/privacy";
   const signedIn = useCustomerPresence();
   const accountLabel = signedIn === false ? t.account.signIn : t.account.title;
 

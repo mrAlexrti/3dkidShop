@@ -11,6 +11,7 @@ import { broadcastCart, CART_SYNC_KEY } from "@/lib/customer/guest-cart";
 import { createOrder } from "@/lib/actions/create-order";
 import { onlineCheckoutKey, rememberCheckoutResult, checkoutRetrySource } from "@/lib/payments/checkout-session";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { toast } from "sonner";
 import { useState, useMemo, useRef } from "react";
 import { Clock, HeartHandshake, MapPin, Loader2, Search } from "lucide-react";
@@ -474,6 +475,14 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
         />
       </section>
 
+      <div className="sf-checkout-information">
+        {(["/delivery-payment", "/privacy"] as const).map((href) => {
+          const title = href === "/delivery-payment" ? t.pages.deliveryPayment.title : t.pages.privacy.title;
+          return <Link key={href} href={href} target="_blank" rel="noopener noreferrer" prefetch={false}>
+            {title}<span className="sr-only"> ({t.pages.opensInNewTab})</span>
+          </Link>;
+        })}
+      </div>
       <section aria-labelledby="checkout-lead-time-heading" className="space-y-2.5 rounded-xl border border-pink-100 bg-pink-50 p-4 text-sm leading-relaxed text-ink/80">
         <h2 id="checkout-lead-time-heading" className="flex items-center gap-2 font-semibold text-pink-900">
           <HeartHandshake size={16} className="shrink-0" aria-hidden="true" />

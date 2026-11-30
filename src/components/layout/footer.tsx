@@ -5,18 +5,13 @@ import Link from "next/link";
 import { useLangStore } from "@/store/lang-store";
 import type { CategoryTreeNode } from "@/lib/categories";
 import { getCategoryName } from "@/lib/category-name";
-import { safeContentUrl, type StorefrontContent } from "@/lib/site-content";
+import { resolveSocialLinks, type StorefrontContent } from "@/lib/site-content";
 import { SocialIcon } from "@/components/layout/social-icon";
-import { useCustomerPresence } from "@/components/product/favorite-button";
 import { brandName, storefrontLogo } from "@/lib/seo-config";
 
 export function Footer({ categories, content }: { categories: CategoryTreeNode[]; content: StorefrontContent }) {
   const { locale, t } = useLangStore();
-  const signedIn = useCustomerPresence();
-  const socials = (["instagram", "telegram", "tiktok", "youtube"] as const).flatMap((network) => {
-    const url = safeContentUrl(content[`social_${network}`]);
-    return url ? [{ network, url }] : [];
-  });
+  const socials = resolveSocialLinks(content);
   return (
     <footer className="sf-shell sf-footer">
       <div className="sf-footer-brand">
@@ -31,11 +26,12 @@ export function Footer({ categories, content }: { categories: CategoryTreeNode[]
           <Link key={category.id} href={`/catalog?category=${encodeURIComponent(category.slug)}`}>{getCategoryName(category, locale)}</Link>
         ))}
       </nav>
-      <nav aria-label={t.footer.customers}>
+      <nav className="sf-footer-customers" aria-label={t.footer.customers}>
         <h2>{t.footer.customers}</h2>
-        <Link href="/account" prefetch={false}>{signedIn === false ? t.account.signIn : t.account.title}</Link>
+        <Link href="/account" prefetch={false}>{t.footer.account}</Link>
         <Link href="/about">{t.footer.about}</Link>
-        <Link href="/delivery-payment">{t.footer.delivery}</Link>
+        <Link href="/delivery-payment">{t.pages.deliveryPayment.title}</Link>
+        <Link href="/privacy">{t.pages.privacy.title}</Link>
       </nav>
       {socials.length > 0 && <div className="sf-footer-social">
         <h2>{t.footer.follow}</h2>

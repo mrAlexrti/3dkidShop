@@ -78,6 +78,13 @@ export function safeContentUrl(value?: string): string | undefined {
   return result.success ? result.data : undefined;
 }
 
+export function resolveSocialLinks(content: StorefrontContent) {
+  return (["instagram", "telegram", "tiktok", "youtube"] as const).flatMap((network) => {
+    const url = safeContentUrl(content[`social_${network}`]);
+    return url ? [{ network, url }] : [];
+  });
+}
+
 export function resolveAccountIllustration(content: StorefrontContent, key: keyof typeof ACCOUNT_ILLUSTRATIONS) {
   const fallback = ACCOUNT_ILLUSTRATIONS[key];
   const src = safeContentUrl(content[key]) ?? fallback;

@@ -9,7 +9,7 @@ import { AccountEmailRequest } from "@/components/account/account-email-request"
 import { redirect } from "next/navigation";
 
 export default async function CustomerSignIn({ searchParams }: { searchParams: Promise<{ mode?: string; error?: string }> }) {
-  const [{ account: t }, session, { mode, error }] = await Promise.all([getT(), customerSession(), searchParams]);
+  const [{ account: t, pages }, session, { mode, error }] = await Promise.all([getT(), customerSession(), searchParams]);
   if (session && !error) redirect("/account");
   const mailMode = mode === "register" || mode === "reset" ? mode : null;
   const title = mailMode ? t[mailMode] : t.signIn;
@@ -23,6 +23,9 @@ export default async function CustomerSignIn({ searchParams }: { searchParams: P
       {mailMode !== "register" && <Link href="/account/sign-in?mode=register" prefetch={false}>{t.register}</Link>}
       {mailMode !== "reset" && <Link href="/account/sign-in?mode=reset" prefetch={false}>{t.reset}</Link>}
     </nav>
+    {mailMode !== "reset" && <Link href="/privacy" target="_blank" rel="noopener noreferrer" prefetch={false} className="ac-text-link">
+      {pages.privacy.title}<span className="sr-only"> ({pages.opensInNewTab})</span>
+    </Link>}
   </>;
   return <AccountAuthFrame title={title} description={mailMode === "register" ? t.registerHint : mailMode === "reset" ? t.resetHint : t.authIntro}>
     {error && <p role="alert" className="ac-feedback">{t.googleError}</p>}

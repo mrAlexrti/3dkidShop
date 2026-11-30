@@ -707,6 +707,172 @@ export async function runCase(id, browser) {
     return pass("Verified 360/390/430 touch and 1280 desktop geometry, guest and account favorites, localized GIF controls, resource timing, galleries, navigation, desktop hover and reduced motion.");
   }
 
+  if (id === "PRELAUNCH-02") {
+    const routes = ["/account", "/about", "/delivery-payment", "/privacy"];
+    const seller = "ФОП Печериця Анастасія Павлівна";
+    const instagram = "https://www.instagram.com/qa.synthetic/";
+    const telegram = "https://t.me/qa_broadcast_fixture";
+    const youtube = "https://www.youtube.com/@qa-synthetic";
+    const aboutCopy = "PRELAUNCH-02 administrator-managed About fixture.";
+    const returnContact = ".sf-return-contact";
+    const checkoutPanel = "section[aria-labelledby=checkout-lead-time-heading]";
+    const suite = "prelaunch-02-information-pages";
+    assert.equal(await db.order.count({ where: { customerName: "Draftonly" } }), 0);
+
+    await go("/delivery-payment");
+    assert.equal(await read(".sf-policy-contact", "textContent"), undefined);
+    await db.siteContent.createMany({ data: [
+      { key: "social_instagram", value: instagram },
+      { key: "social_telegram", value: telegram },
+      { key: "social_tiktok", value: "" },
+      { key: "social_youtube", value: youtube },
+      { key: "about_slogan_ua", value: aboutCopy },
+      { key: "about_slogan_en", value: aboutCopy },
+    ] });
+    await localized(1280, "en");
+    await addFixtureProduct();
+
+    for (const sample of [
+      {
+        locale: "en", width: 1280, footer: "Customer information",
+        labels: ["My account", "About us", "Delivery, payment and returns", "Privacy policy"],
+        subtitle: "Everything you need to know about your order", payment: "Payment methods", cod: "cash on delivery",
+        carrier: "Delivery within Ukraine", locker: "parcel locker", period: "2–4 business days after your order is confirmed",
+        details: ["Recipient", "City", "Carrier", "Branch", "Address"],
+        values: [seller, "Irpin", "Nova Poshta", "Branch No. 2 (up to 30 kg per parcel)", "2-D/4 Vyhovskoho Street"],
+        where: "Where to send a return", help: "Always happy to help!", localeMeta: ["en_US", "uk_UA"],
+      }, {
+        locale: "ua", width: 390, footer: "Клієнтам",
+        labels: ["Особистий кабінет", "Про нас", "Доставка, оплата та повернення", "Політика конфіденційності"],
+        subtitle: "Усе, що потрібно знати про ваше замовлення", payment: "Способи оплати", cod: "післяплата",
+        carrier: "Доставка по Україні", locker: "поштомата", period: "2–4 робочі дні після підтвердження замовлення",
+        details: ["Отримувач", "Місто", "Перевізник", "Відділення", "Адреса"],
+        values: [seller, "Ірпінь", "Нова пошта", "№2 (до 30 кг на одне місце)", "вул. Виговського, 2-Д/4"],
+        where: "Куди відправляти повернення?", help: "Завжди раді допомогти!", localeMeta: ["uk_UA", "en_US"],
+      },
+    ]) {
+      const { locale, width, labels, localeMeta } = sample;
+      await localized(width, locale);
+      await go(routes[2]);
+      const heading = await read("main h1", "textContent");
+      assert.equal(heading, labels[2]);
+      await textIncludes(sample.subtitle, ".sf-policy-header");
+      assert.deepEqual(await evaluate(`[...document.querySelector('footer nav[aria-label="${sample.footer}"]').querySelectorAll('a')]
+        .map(a => [a.getAttribute('href'), a.textContent])`), routes.map((route, index) => [route, labels[index]]));
+      await textIncludes(sample.payment, "#payment-heading");
+      await textIncludes(sample.cod, ".sf-policy-summary-payment");
+      await textIncludes("NovaPay", ".sf-policy-summary-payment");
+      assert.doesNotMatch(await read(".sf-policy-summary-payment", "textContent"), /plata by mono|Visa|Mastercard|Apple Pay|Google Pay|IBAN/i);
+      await textIncludes(sample.period, ".sf-policy-timing strong");
+      await textIncludes(sample.carrier, "#delivery-heading");
+      await textIncludes(sample.locker, ".sf-policy-summary-delivery ul");
+      assert.equal(await read(".sf-policy-summary-delivery a", "href"), "https://novaposhta.ua/shipping-cost/");
+      await textIncludes(seller, "section[aria-labelledby=order-heading]");
+      await textIncludes(locale === "ua" ? "Оформлення замовлення та умови продажу" : "Placing your order and terms of sale", "#order-heading");
+      await textIncludes(locale === "ua" ? "Перед надсиланням замовлення через сайт" : "Before submitting your order", "section[aria-labelledby=order-heading]");
+      await textIncludes("14", "section[aria-labelledby=returns-heading]");
+      assert.equal(await evaluate("document.querySelectorAll('.sf-return-steps > li').length"), 4);
+      await textIncludes(sample.where, "#return-details-heading");
+      await waitFor('#return-details-heading svg.lucide-package-check[aria-hidden="true"]');
+      assert.deepEqual(await evaluate(`[...document.querySelectorAll('.sf-return-details > div')].map(row => [
+        row.firstElementChild.textContent, row.lastElementChild.textContent, getComputedStyle(row).borderTopWidth,
+      ])`), sample.details.map((label, index) => [label, sample.values[index], index ? "1px" : "0px"]));
+      assert.equal(await evaluate(`(() => {
+        const rows = document.querySelector(".sf-return-details");
+        return getComputedStyle(rows.closest("section")).backgroundColor === "rgba(0, 0, 0, 0)" &&
+          [...rows.querySelectorAll("dt")].every(label => {
+            const text = document.createRange();
+            text.selectNodeContents(label);
+            return text.getClientRects().length === 1;
+          }) &&
+          getComputedStyle(rows.querySelector("dd")).userSelect !== "none" &&
+          !rows.querySelector("a[href^='tel:']") && !/\\+?380[ .()\\d-]{9,}/.test(rows.textContent) &&
+          document.documentElement.scrollWidth <= innerWidth;
+      })()`), true);
+      await textIncludes(sample.help, "#return-contact-heading");
+      const contact = ".sf-policy-contact-links a";
+      assert.deepEqual(await evaluate(`[...document.querySelectorAll("${contact}")].map(a => [a.href, a.target, a.rel])`),
+        [instagram, telegram, youtube].map(url => [url, "_blank", "noopener noreferrer"]));
+      assert.deepEqual(await evaluate(`[...document.querySelectorAll("${contact}")].map(a => [
+        a.children[1].textContent, a.querySelector("svg").getBoundingClientRect().width,
+        a.querySelector(".sf-policy-contact-icon").getBoundingClientRect().width,
+      ])`), ["Instagram", "Telegram", "YouTube"].map(name => [name, 23, 44]));
+      assert.deepEqual(await evaluate("[...document.querySelectorAll('footer .sf-social-icons a')].map(a => a.ariaLabel)"),
+        ["Instagram", "Telegram", "YouTube"]);
+      await browser.capture(suite, `information-${locale}-${width}`);
+      await browser.capture(suite, `returns-contact-${locale}-${width}`, returnContact);
+
+      const verifyMetadata = async (route, title) => {
+        assert.match(await evaluate("document.title"), new RegExp(title));
+        assert.equal(await read('link[rel="canonical"]', "href"), "https://www.3dkid.shop" + route);
+        assert.equal(await read('meta[property="og:locale"]', "content"), localeMeta[0]);
+        assert.equal(await read('meta[property="og:locale:alternate"]', "content"), localeMeta[1]);
+        assert.ok((await read('meta[name="description"]', "content"))?.length > 40);
+      };
+      await verifyMetadata(routes[2], labels[2]);
+      await go(routes[3]);
+      await textIncludes(labels[3], "main h1");
+      await textIncludes(seller, ".sf-policy-header");
+      await textIncludes(locale === "ua" ? "Ви можете змінити їх до надсилання замовлення через сайт." : "You can edit them before submitting.", "main article");
+      for (const provider of ["Google", "Monobank", "Resend", "Telegram", "Vercel", "Neon", "Cloudflare"]) await textIncludes(provider, "main article");
+      assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+      await verifyMetadata(routes[3], labels[3]);
+      await go(routes[1]);
+      await textIncludes(aboutCopy, "main h1");
+      await go(routes[0], "/account/sign-in");
+      await go("/account/sign-in?mode=register");
+      assert.equal(await read('main a[href="/privacy"]', "target"), "_blank");
+
+      await go("/checkout");
+      await waitFor(checkoutPanel);
+      await fill("#customerName", "Draftonly");
+      await fill("#customerPhone", "0501112222");
+      assert.equal(await read("#customerEmail", "required"), false);
+      assert.equal(await evaluate("document.querySelectorAll('#checkout-payment-options button').length"), 1);
+      assert.equal(await evaluate("document.querySelectorAll('.sf-delivery-options button').length"), 3);
+      for (const route of routes.slice(2)) {
+        const link = `.sf-checkout-form a[href="${route}"]`;
+        assert.equal(await read(link, "target"), "_blank");
+        assert.equal(await read(link, "rel"), "noopener noreferrer");
+        const { x, y } = await evaluate(`(() => {
+          const link = document.querySelector(${JSON.stringify(link)});
+          link.scrollIntoView({ block: "center", behavior: "instant" });
+          const box = link.getBoundingClientRect();
+          return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        })()`);
+        await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+        await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+        let policyTab;
+        await until(async () => {
+          const { targetInfos } = await send("Target.getTargets");
+          policyTab = targetInfos.find(info => info.type === "page" && info.url === origin + route);
+          return Boolean(policyTab);
+        }, `opened ${route} in a new tab`);
+        await send("Target.closeTarget", { targetId: policyTab.targetId });
+        assert.equal(await evaluate("location.pathname"), "/checkout");
+        assert.equal(await read("#customerName", "value"), "Draftonly");
+        assert.equal(await read("#customerPhone", "value"), "0501112222");
+      }
+    }
+    for (const [width, locale, title] of [
+      [1280, "ua", "Завжди раді допомогти!"],
+      [390, "en", "Always happy to help!"],
+    ]) {
+      await localized(width, locale);
+      await go("/delivery-payment");
+      await textIncludes(title, "#return-contact-heading");
+      assert.deepEqual(await evaluate(`[...document.querySelectorAll(".sf-policy-contact-links a")].map(a => a.href)`),
+        [instagram, telegram, youtube]);
+      assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+      await browser.capture(suite, `returns-contact-${locale}-${width}`, returnContact);
+    }
+    const sitemap = await (await request("/sitemap.xml")).text();
+    for (const route of routes.slice(2)) assert.equal(sitemap.split(`https://www.3dkid.shop${route}</loc>`).length, 2);
+    for (const route of ["/terms", "/returns", "/contact"]) assert.equal((await request(route)).status, 404);
+    assert.equal(await db.order.count({ where: { customerName: "Draftonly" } }), 0);
+    return pass("Matched the exact UA/EN footer, seller and shipping details, optional managed contact profile, localized privacy and SEO, checkout draft across actual new-tab navigation and mobile/desktop evidence.");
+  }
+
   if (id === "UX-15-16") {
     const productId = "qa_product";
     const productPath = "/product/qa-cat";
@@ -743,11 +909,11 @@ export async function runCase(id, browser) {
       ["en", 1280, "2–4 business days after order confirmation", "Carrier transit time is additional.", "Design: ",
         "Made especially for you!", "We create our toys in-house using 3D printing, making each item to order.",
         "Production and preparation for shipping take 2–4 business days after your order is confirmed.",
-        "2–4 business days after your order is confirmed", "Thank you for supporting our small business!", "Delivery & payment"],
+        "2–4 business days after your order is confirmed", "Thank you for supporting our small business!", "Delivery, payment and returns"],
       ["ua", 390, "2–4 робочі дні після підтвердження замовлення", "Час доставки перевізником додається до цього строку.", "Дизайн: ",
         "Створюємо спеціально для вас!", "Ми виготовляємо іграшки на власному 3D-виробництві індивідуально під кожне замовлення.",
         "Термін виготовлення та підготовки до відправлення — 2–4 робочі дні після підтвердження замовлення.",
-        "2–4 робочі дні після підтвердження замовлення", "Дякуємо, що підтримуєте наше маленьке виробництво!", "Доставка і оплата"],
+        "2–4 робочі дні після підтвердження замовлення", "Дякуємо, що підтримуєте наше маленьке виробництво!", "Доставка, оплата та повернення"],
     ]) {
       await localized(width, locale);
       await go(productPath);
@@ -766,15 +932,11 @@ export async function runCase(id, browser) {
       await until(() => evaluate("getComputedStyle(document.querySelector('.sf-product-designer').parentElement).opacity === '1'"), "settled product animation");
       await browser.capture("prelaunch-final-readiness", `designer-${locale}-${width}`, ".sf-product-designer");
       await textIncludes(info, 'footer a[href="/delivery-payment"]');
-      assert.deepEqual(await evaluate(`[...document.querySelector('footer nav:has(a[href="/delivery-payment"])').querySelectorAll('a')]
-        .map(a => a.getAttribute('href'))`), ["/account", "/about", "/delivery-payment"]);
       await go("/delivery-payment");
       await textIncludes(info, "main h1");
-      await textIncludes(period, "section[aria-labelledby=manufacturing-heading]");
-      await textIncludes(transit, "section[aria-labelledby=manufacturing-heading]");
-      assert.equal(await evaluate("document.querySelector('#order-heading').parentElement.querySelectorAll('p').length"), 1);
-      assert.equal(await read("#return-details-heading", "textContent"), undefined);
-      assert.equal((await request("/privacy", "locale=" + locale)).status, 404);
+      await textIncludes(emphasis, "section[aria-labelledby=manufacturing-heading] strong");
+      await textIncludes(locale === "en" ? transit : "Період доставки перевізником не входить у термін виготовлення.", "section[aria-labelledby=manufacturing-heading]");
+      await textIncludes(locale === "en" ? "you can find it in My orders" : "можна переглянути в розділі", "section[aria-labelledby=order-heading]");
       assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
 
       if (locale === "en") await addFixtureProduct();
@@ -787,7 +949,8 @@ export async function runCase(id, browser) {
       await waitFor(panel + ' svg.lucide-clock[aria-hidden="true"]');
       assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(panel + " > hr")}).length`), 2);
       assert.equal(await evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(panel)})).backgroundColor`), "rgb(255, 243, 246)");
-      assert.equal(await evaluate("document.querySelectorAll('.sf-checkout-form a[href=\"/delivery-payment\"], .sf-checkout-form a[href=\"/privacy\"]').length"), 0);
+      await textIncludes(info, '.sf-checkout-form a[href="/delivery-payment"]');
+      assert.equal(await read('.sf-checkout-form a[href="/delivery-payment"]', "target"), "_blank");
       assert.equal(await evaluate("document.querySelector('#checkout-lead-time-heading').closest('section').nextElementSibling.matches('button[type=submit]')"), true);
       assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
       await fill("#customerSurname", "Fixture");
@@ -854,8 +1017,7 @@ export async function runCase(id, browser) {
     assert.equal(review.state, "UNKNOWN");
     assert.equal(review.attemptCount, 2);
     assert.equal(browser.currentMail().filter(message => message.to === "qa-cod-outbox@example.test").length, 1);
-    assert.doesNotMatch(await (await request("/sitemap.xml")).text(), /\/privacy<\/loc>/);
-    return pass("UA mobile and EN desktop manufacturing panel, designer credit and existing policy surfaces passed. Synthetic COD queued both channels, sent mocked mail once and preserved literal Telegram copy. Known-unsent recovery retried and the expired ambiguous send stayed UNKNOWN.");
+    return pass("UA mobile and EN desktop rendering, navigation, captures, saved and cleared design credit, and checkout validation passed. Synthetic COD acceptance queued both channels, sent mocked mail once and retained literal multiline Telegram copy. Recovery retried definitely unsent Telegram and never reclaimed an expired ambiguous send.");
   }
 
   if (id === "CAT-03") {

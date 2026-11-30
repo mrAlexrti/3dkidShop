@@ -1,6 +1,7 @@
 // Переводы UA | EN для всего интерфейса магазина
 import { customerCopy } from "./customer/copy";
 import { seoCopy } from "./seo-copy";
+import { informationCopy } from "./information-copy";
 
 export type Locale = "ua" | "en";
 
@@ -286,7 +287,6 @@ export const translations = {
       shop:    "Каталог",
       info:    "Інформація",
       contacts:"Контакти",
-      delivery:"Доставка і оплата",
       returns: "Повернення товару",
       terms:   "Публічна оферта",
       rights:  "Всі права захищені.",
@@ -294,7 +294,7 @@ export const translations = {
       customers: "Клієнтам",
       catalogLabel: "Каталог у підвалі",
       social: { instagram: "Instagram", telegram: "Telegram", tiktok: "TikTok", youtube: "YouTube" },
-      account: "Вхід до кабінету",
+      account: "Особистий кабінет",
       about: "Про нас",
       follow: "Ми в соцмережах",
       unconfigured: "Посилання недоступне",
@@ -314,18 +314,7 @@ export const translations = {
           "Знаходь свої маленькі радощі й не забувай тішити внутрішню дитину. ✨",
         ],
       },
-      deliveryPayment: {
-        title: "Доставка і оплата",
-        metaDescription: "Доставка Новою Поштою та доступні способи оплати замовлень 3D kid.",
-        deliveryTitle: "Доставка Новою Поштою",
-        delivery: "Під час оформлення замовлення можна обрати доставку у відділення, поштомат або кур'єром Нової Пошти. Вкажіть місто та оберіть відділення чи поштомат; для кур'єрської доставки введіть адресу.",
-        cost: "Вартість доставки розраховується за тарифами Нової Пошти.",
-        paymentTitle: "Оплата",
-        payment: "Під час оформлення можна обрати накладений платіж або оплату при отриманні.",
-        card: "Коли онлайн-оплату ввімкнено, оформлення переведе вас на захищену платіжну сторінку plata by mono.",
-        orderTitle: "Оформлення замовлення",
-        order: "Перевірте контактні дані, адресу доставки та обраний спосіб оплати перед підтвердженням. Після оформлення збережіть номер замовлення, показаний на сторінці підтвердження.",
-      },
+      ...informationCopy.ua,
     },
     // Общее
     common: {
@@ -799,15 +788,14 @@ export const translations = {
       shop:    "Catalog",
       info:    "Information",
       contacts:"Contacts",
-      delivery:"Delivery & payment",
       returns: "Returns",
       terms:   "Terms of Service",
       rights:  "All rights reserved.",
       description: "A world of bright toys and little delights.",
-      customers: "For customers",
+      customers: "Customer information",
       catalogLabel: "Footer catalog",
       social: { instagram: "Instagram", telegram: "Telegram", tiktok: "TikTok", youtube: "YouTube" },
-      account: "Account",
+      account: "My account",
       about: "About us",
       follow: "Follow us",
       unconfigured: "Link unavailable",
@@ -827,18 +815,7 @@ export const translations = {
           "Find your little joys, and remember to treat your inner child. ✨",
         ],
       },
-      deliveryPayment: {
-        title: "Delivery & payment",
-        metaDescription: "Nova Poshta delivery and available payment options for 3D kid orders.",
-        deliveryTitle: "Nova Poshta delivery",
-        delivery: "At checkout, you can choose delivery to a Nova Poshta branch or parcel locker, or delivery by Nova Poshta courier. Enter your city and select a branch or locker; for courier delivery, enter your address.",
-        cost: "Delivery costs are calculated according to Nova Poshta rates.",
-        paymentTitle: "Payment",
-        payment: "At checkout, you can choose cash on delivery or payment upon receipt.",
-        card: "When online payment is enabled, checkout takes you to the secure plata by mono payment page.",
-        orderTitle: "Placing your order",
-        order: "Check your contact details, delivery address, and payment method before confirming. After placing your order, keep the order number shown on the confirmation page.",
-      },
+      ...informationCopy.en,
     },
     common: {
       new:      "New",
