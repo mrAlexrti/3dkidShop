@@ -1,5 +1,7 @@
 # Final QA — Operator-controlled launch checklist
 
+The consolidated acceptance evidence is in the [Final QA report](final-qa-report.md) and [coverage matrix](final-qa-coverage-matrix.md). Use the [sequenced operator checklist](final-qa-operator-checklist.md) for the remaining physical device, live-provider and operations checks after the blocking corrections. The requirements below remain in force.
+
 Target December 1, 2026. Keep separate records for **LOCAL AUTOMATION**, **PRIOR OPERATOR ACCEPTANCE**, **PRODUCTION BROWSER**, **LIVE PROVIDER**, and **LATER EXTERNAL EVIDENCE**. Record date/time with timezone, deployed SHA, locale/device, QA order or provider reference and a redacted result. Keep contact details, screenshots containing personal data, payment details and signed order links out of shared evidence. [Release and launch gates](prelaunch-final-readiness.md)
 
 ## 0. Before using real providers

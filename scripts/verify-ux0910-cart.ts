@@ -227,7 +227,10 @@ async function run() {
     "@/lib/payments/initialization-state": initializationState, "@/lib/payments/cart-checkout": cartCheckout,
     "@/lib/payments/retry": { verifiedPaymentRetry: async () => "e".repeat(64) },
     "@/lib/payments/initialization": initialization,
-    "@/lib/notifications/orders": { notifyOrderCreated: async () => { notified++; return false; } },
+    "@/lib/notifications/outbox": {
+      enqueueAcceptanceNotifications: async () => { notified++; },
+      dispatchOrderAcceptanceNotifications: async () => {},
+    },
     "@/lib/payments/mono": provider, "@/lib/payments/transitions": transitions,
   });
   const details = { customerName: "Cart", customerSurname: "Fixture", customerPhone: "0501112222", deliveryType: "np_warehouse",

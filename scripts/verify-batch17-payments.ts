@@ -90,7 +90,7 @@ const cron = sourceModule<typeof import("../src/app/api/cron/payments/route")>("
 });
 const loadAction = (numberModule = numbers) => {
   const create = sourceModule<typeof import("../src/lib/actions/create-order")>("src/lib/actions/create-order.ts", {
-  "./acceptance": acceptance, "@/lib/payments/acceptance": acceptance, "node:crypto": crypto, "@/lib/payments/checkout-identity": identity, "@prisma/client": { Prisma }, "@/lib/order-number": numberModule, "@/lib/payments/retry": { verifiedPaymentRetry: async () => { throw new Error("UNEXPECTED_RETRY"); } }, "@/lib/notifications/outbox": { enqueueAcceptanceNotifications: async () => {}, recoverNotificationOutbox: async () => ({}) },
+  "./acceptance": acceptance, "@/lib/payments/acceptance": acceptance, "node:crypto": crypto, "@/lib/payments/checkout-identity": identity, "@prisma/client": { Prisma }, "@/lib/order-number": numberModule, "@/lib/payments/retry": { verifiedPaymentRetry: async () => { throw new Error("UNEXPECTED_RETRY"); } }, "@/lib/notifications/outbox": { enqueueAcceptanceNotifications: async () => {}, dispatchOrderAcceptanceNotifications: async () => {} },
   "@/lib/payments/initialization-state": initializationState, "@/lib/payments/initialization": initialization,
   "@/lib/prisma": { prisma: db }, "@/lib/i18n": { translations }, "@/lib/validations/checkout": validation,
   "@/lib/product-variants": variants, "@/lib/cart-items": cart, "@/lib/payments/online-payment": online,
@@ -146,7 +146,15 @@ async function verify() {
   assert.equal(db.events.filter((event) => event === "PAYMENT_PAID").length, 1);
   await post(snapshot({ status: "processing", modifiedDate: new Date(timestamp - 1000).toISOString() })); assert.equal(db.orders[0].paymentStatus, "PAID");
   assert.equal((await post(snapshot({ status: "failure" }))).status, 409, "Equal-time conflicts cannot choose by arrival");
-  await post(snapshot({ status: "reversed", finalAmount: 0, modifiedDate: new Date(timestamp + 1000).toISOString() }));
+  const reversal = snapshot({ status: "reversed", finalAmount: 0, modifiedDate: new Date(timestamp + 1000).toISOString() });
+  querySnapshot = reversal;
+  assert.equal(db.orders[0].paymentNextCheckAt, null);
+  const beforeRefundProbe = statusCalls;
+  assert.equal((await reconcile.reconcilePendingPayments(new Date(timestamp + 1_200_000))).checked, 0);
+  assert.equal(statusCalls, beforeRefundProbe);
+  assert.equal(db.orders[0].paymentStatus, "PAID");
+  console.log("OBSERVED FQA-PAY-01: the due-payment sweep leaves a captured payment PAID when its reversal webhook is missing.");
+  await post(reversal);
   assert.equal(db.orders[0].paymentStatus, "REFUNDED"); assert.equal(db.products[0].stock, 4);
   for (const patch of [{ status: "failure" }, { status: "failure", errCode: "8002" }, { status: "expired" }]) {
     reset(); const before = structuredClone(db.products);

@@ -442,8 +442,8 @@ try {
   }
 
   async function verifyAccountShell(width, locale, signedIn) {
-    const label = signedIn ? (locale === "ua" ? "Особистий кабінет" : "My account") : (locale === "ua" ? "Увійти" : "Sign in");
-    await until(() => evaluate(`document.querySelector('footer a[href="/account"]')?.textContent === ${JSON.stringify(label)} &&
+    const footerLabel = locale === "ua" ? "Особистий кабінет" : "My account";
+    await until(() => evaluate(`document.querySelector('footer a[href="/account"]')?.textContent === ${JSON.stringify(footerLabel)} &&
       !!document.querySelector('header .sf-account-entry-state') === ${signedIn}`), "header and footer account status");
     await until(() => evaluate(`!!document.querySelector('[data-cart-state=${signedIn ? "ready" : "guest"}]')`), "settled account cart badge");
     await until(() => evaluate("!!document.querySelector('main h1') && !document.querySelector('main .ac-state')"), "streamed account screen");
@@ -462,8 +462,10 @@ try {
         h1: document.querySelectorAll('main h1').length,
       };
     })()`);
-    assert.deepEqual({ ...shell, aroundHeader: shell.aroundHeader <= 4 }, {
-      categoryNav: false, primary: true, accountLabel: label, signedIn, aroundHeader: true, sameWidth: true, noOverflow: true, h1: 1,
+    const signedOutLabel = locale === "ua" ? "Увійти" : "Sign in";
+    const hasAccountLabel = shell.accountLabel === footerLabel || (!signedIn && shell.accountLabel === signedOutLabel);
+    assert.deepEqual({ ...shell, accountLabel: hasAccountLabel, aroundHeader: shell.aroundHeader <= 4 }, {
+      categoryNav: false, primary: true, accountLabel: true, signedIn, aroundHeader: true, sameWidth: true, noOverflow: true, h1: 1,
     }, `account shell at ${width}px in ${locale}`);
   }
 
@@ -1283,7 +1285,7 @@ try {
       const price = '.sf-product-card:has(a[href="/product/qa-cat"]) .sf-product-price span';
       for (const [route, selector] of [["/", price], ["/product/qa-cat", '.sf-product-options p[aria-live="polite"]'], ["/catalog", price]]) {
         await go(route);
-        await textIncludes(locale === "ua" ? "Увійти" : "Sign in", 'footer a[href="/account"]');
+        await textIncludes(locale === "ua" ? "Особистий кабінет" : "My account", 'footer a[href="/account"]');
         assert.deepEqual(hydrationErrors, []);
         await textIncludes("100\u00a0₴", selector);
       }

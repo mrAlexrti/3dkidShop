@@ -986,7 +986,7 @@ export async function runCase(id, browser) {
       await textIncludes(info, "main h1");
       await textIncludes(emphasis, "section[aria-labelledby=manufacturing-heading] strong");
       await textIncludes(locale === "en" ? transit : "Період доставки перевізником не входить у термін виготовлення.", "section[aria-labelledby=manufacturing-heading]");
-      await textIncludes(locale === "en" ? "you can find it in My orders" : "можна переглянути в розділі", "section[aria-labelledby=order-heading]");
+      await textIncludes(locale === "en" ? "My orders" : "Мої замовлення", "section[aria-labelledby=order-heading]");
       assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
 
       if (locale === "en") await addFixtureProduct();

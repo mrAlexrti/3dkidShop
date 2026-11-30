@@ -144,7 +144,7 @@ try {
     GRANT UPDATE (number,status,"paymentInvoiceId","paymentProviderStatus","paymentModifiedAt","paymentErrorCode",
       "paymentStatus","paymentNextCheckAt","paymentExpiresAt","paidAt","checkoutAcceptance","acceptedAt")
       ON public."Order" TO app_3dkid;
-    GRANT SELECT, INSERT ON public."OrderNotification" TO app_3dkid;
+    GRANT SELECT, INSERT, UPDATE ON public."OrderNotification" TO app_3dkid;
     INSERT INTO public."User" (id,email,role) VALUES ('qa_existing_admin','admin@example.test','ADMIN');`]);
   // Match the existing Site Content permissions for the isolated admin editor test.
   if (ux07 || favicon) await sql(["-c", 'GRANT INSERT, UPDATE, DELETE ON public."SiteContent" TO app_3dkid']);
@@ -228,8 +228,7 @@ try {
       THEN RAISE EXCEPTION 'CATALOG_QA_LOCAL_ONLY'; END IF;
     END $$;
     GRANT INSERT, UPDATE, DELETE ON public."Product", public."ProductImage", public."ProductOption",
-      public."ProductOptionValue", public."ProductVariant", public."ProductVariantSelection", public."ProductAttribute" TO app_3dkid;
-    GRANT UPDATE ON public."OrderNotification" TO app_3dkid;`]);
+      public."ProductOptionValue", public."ProductVariant", public."ProductVariantSelection", public."ProductAttribute" TO app_3dkid;`]);
   }
   const runtime = `postgresql://app_3dkid@127.0.0.1:${port}/${database}?schema=public&connection_limit=6`;
   env.DATABASE_URL = runtime;
@@ -242,7 +241,7 @@ try {
   const origin = `http://${ux07 ? "localhost" : "127.0.0.1"}:${appPort}`;
   Object.assign(env, { CUSTOMER_AUTH_ORIGIN: origin, AUTH_URL: origin, NEXTAUTH_URL: origin, NEXT_PUBLIC_SITE_URL: origin, BATCH19_APP_ORIGIN: origin });
   const sourceTests = { ...env, BATCH19_MAIL_LOG: "", BATCH19_APP_ORIGIN: "", BLOB_READ_WRITE_TOKEN: "",
-    MONO_ACQUIRING_TOKEN: "", RESEND_API_KEY: "", CUSTOMER_GOOGLE_CLIENT_ID: "", CUSTOMER_GOOGLE_CLIENT_SECRET: "", NP_API_KEY: "" };
+    MONO_ACQUIRING_TOKEN: "", RESEND_API_KEY: "", CUSTOMER_GOOGLE_CLIENT_ID: "", CUSTOMER_GOOGLE_CLIENT_SECRET: "", NP_API_KEY: "", CRON_SECRET: "" };
   // Source-module tests stub the provider functions themselves. They still receive a verified local datasource.
   const sourceChecks = [
     ...(checks("database") || checks("account-security") ? ["scripts/verify-batch19-concurrency.ts"] : []),
@@ -361,9 +360,10 @@ try {
   }
   }
   await assert.rejects(file(release + "-rollback.sql", approved), /B19_USE_FORWARD_RECOVERY/);
-  if (checks("browser") && !process.argv.includes("--database-only")) {
-    await assert.rejects(sql(["-c", `UPDATE public."Order" SET "customerId"=NULL WHERE id='claim_order'`]), /B19_ORDER_OWNER_IMMUTABLE/);
-  }
+  await sql(["-c", `INSERT INTO public."User" (id,email,role) VALUES ('qa_ownership_customer','ownership@example.test','CUSTOMER');
+    INSERT INTO public."Order" (id,number,"customerId","customerName","customerPhone","shippingAddress",city,"postalCode","paymentMethod",subtotal,total)
+    VALUES ('qa_ownership_order','9901','qa_ownership_customer','Synthetic recipient','0501234567','Fixture address','Kyiv','123','COD',12,12);`]);
+  await assert.rejects(sql(["-c", `SET ROLE app_3dkid; UPDATE public."Order" SET "customerId"=NULL WHERE id='qa_ownership_order'`]), /B19_ORDER_OWNER_IMMUTABLE/);
   await file(release + "-verify.sql");
   console.log("PASS restricted runtime role, immutable order ownership and rollback refusal after customer data");
   if (checks("database")) {
