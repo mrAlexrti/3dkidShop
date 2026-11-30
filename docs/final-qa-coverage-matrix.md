@@ -84,3 +84,14 @@ Application baseline `e79a68978ed5d14604d02e956bfc0004992163f3`. One numbered ro
 | 10.06 | TypeScript, ESLint, whitespace, guarded schema checks and optimized build | Targeted | PASS — newly executed | Worktree checks and local production-mode build. Build warnings are recorded in the report. |
 
 Key records are linked in the [Final QA report](final-qa-report.md). The [operator checklist](final-qa-operator-checklist.md) sequences manual participation and provider evidence.
+
+## FINAL-QA-FIX-01 retest
+
+The original rows above retain the findings on the deployed baseline. These candidate rows add separate evidence while live acceptance remains open.
+
+| Original finding | Candidate verification | Result | Evidence |
+| --- | --- | --- | --- |
+| 04.05 / FQA-PAY-01 | Stored-invoice admin refresh reconciles a full reversal missed by cron. Repeat, concurrent refresh and webhook, partial/invalid evidence and provider outage preserve verified history. | PASS — newly executed | Isolated Monobank source fixture and restricted-role admin browser scenario. Existing REV-01 metric checked before and after. |
+| 05.07 / FQA-COD-01 | Stored-waybill admin refresh updates delivery and conditionally records exact COD collection. Missing, mismatched, deleted/returned, concurrent and repeat evidence remain guarded. | PASS — newly executed | Isolated carrier source fixtures and restricted-role admin browser scenario. Existing REV-01 metric checked between phases. |
+| 05.07 / FQA-COD-01 | The merchant's live tracking feed actually supplies a reliable explicit collection status with a usable matching amount. | MANUAL REQUIRED | M06. Require matched live NovaPay evidence. If the feed cannot supply the necessary facts, store-side COD reconciliation remains blocked. |
+| 04.07 / M04 and 05.09 / M05–M06 | Live cabinet operations, buyer collection, refund credit and merchant settlement or remittance. | MANUAL REQUIRED | The same approved online and COD test orders. See the [operator checklist](final-qa-operator-checklist.md). |

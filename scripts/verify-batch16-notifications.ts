@@ -85,6 +85,9 @@ async function verify() {
       "@/components/admin/order-status-select": { OrderStatusSelect: () => null },
       "@/components/admin/take-order-into-work-button": { TakeOrderIntoWorkButton: () => null },
       "@/components/admin/order-status-summary": summary,
+      "@/components/admin/order-reconciliation-button": { OrderReconciliationButton: () => null },
+      "@/lib/np-tracking-reconciliation": { canRefreshNovaPoshtaShipment: () => false },
+      "@/lib/payments/reconciliation": { canRefreshMonoOrder: () => false },
       "@/lib/payments/acceptance": acceptance, "@/lib/prisma": { prisma: { order: { findUnique: async () => raw } } },
       "@/lib/utils": { formatPrice: (value: number) => String(value) },
       "@/lib/product-variants": { orderSizeLabel: () => "" },
@@ -211,7 +214,7 @@ async function verify() {
   // Two overlapping cron snapshots: one persistent transition and one batch.
   const cronOrder = { ...base, novaPoshtaTtn: ttn.novaPoshtaTtn, novaPoshtaSyncedAt: null } as unknown as Order;
   let cronEvents = 0; let cronWrites = 0;
-  const cron = sourceModule<{ GET(req: Request): Promise<Response> }>("src/app/api/cron/novaposhta/route.ts", {
+  const cronBindings = {
     "@/lib/payments/payment-method": paymentMethods, "@/lib/payments/money": paymentMoney,
     "next/server": { NextResponse }, "@/lib/status": status, "@/lib/order-status": orderStatus,
     "@/lib/server-env": { readServerEnv: (key: string) => key === "CRON_SECRET" ? "isolated" : "" },
@@ -224,6 +227,10 @@ async function verify() {
         Object.assign(cronOrder, data); cronWrites++; return { count: 1 };
       },
     } } },
+  };
+  const tracking = sourceModule<typeof import("../src/lib/np-tracking-reconciliation")>("src/lib/np-tracking-reconciliation.ts", cronBindings);
+  const cron = sourceModule<{ GET(req: Request): Promise<Response> }>("src/app/api/cron/novaposhta/route.ts", {
+    ...cronBindings, "@/lib/np-tracking-reconciliation": tracking,
   });
   const req = () => new Request("http://localhost/cron", { headers: { authorization: "Bearer isolated" } });
   assert.equal((await cron.GET(new Request("http://localhost/cron"))).status, 401);
@@ -233,7 +240,7 @@ async function verify() {
 
   // TTN creation emits delivery only, retains order/payment stages, and a
   // repeated request for an existing TTN neither creates nor notifies again.
-  const shipmentOrder = { ...base, status: "PENDING", novaPoshtaTtn: null } as unknown as Order;
+  const shipmentOrder = { ...base, status: "PENDING", novaPoshtaTtn: null, novaPoshtaError: null, deliveryMethod: "np_warehouse" } as unknown as Order;
   let shipmentCreates = 0; let shipmentNotifications = 0; let admin = false;
   const ttnRoute = sourceModule<{ POST(req: Request, context: { params: Promise<{ id: string }> }): Promise<Response> }>("src/app/api/admin/orders/[id]/create-ttn/route.ts", {
     "next/server": { NextResponse }, "@/lib/auth": { auth: async () => ({ user: { role: admin ? "ADMIN" : "MANAGER" } }) },
@@ -241,11 +248,16 @@ async function verify() {
     "@/lib/notifications/orders": { emitOrderEvents: async (before: Order, after: Order) => {
       assert.deepEqual(events.notificationEvents(before, after), ["DELIVERY_TTN_CREATED"]); shipmentNotifications++;
     } },
-    "@/lib/novaposhta": { createNovaPoshtaWaybill: async () => { shipmentCreates++; return { success: true, ttn: ttn.novaPoshtaTtn, ref: "isolated-ref" }; } },
+    "@/lib/novaposhta": {
+      validateNovaPoshtaConfig: () => ({ missingFields: [] }),
+      validateWaybillOrder: () => [],
+      createNovaPoshtaWaybill: async () => { shipmentCreates++; return { success: true, ttn: ttn.novaPoshtaTtn, ref: "isolated-ref" }; },
+    },
     "@/lib/payments/acceptance": acceptance, "@/lib/prisma": { prisma: { order: {
       findUnique: async () => ({ ...shipmentOrder }),
       updateMany: async ({ where, data }: Prisma.OrderUpdateManyArgs) => {
-        if (shipmentOrder.novaPoshtaTtn !== where?.novaPoshtaTtn) return { count: 0 };
+        if (shipmentOrder.novaPoshtaTtn !== where?.novaPoshtaTtn ||
+            shipmentOrder.novaPoshtaError !== where?.novaPoshtaError) return { count: 0 };
         assert.equal(data.status, undefined); assert.equal(data.paymentStatus, undefined);
         Object.assign(shipmentOrder, data); return { count: 1 };
       },
@@ -260,7 +272,7 @@ async function verify() {
   const racedShipments = await Promise.all([createShipment(), createShipment()]);
   assert.deepEqual(racedShipments.map((response) => response.status).sort(), [200, 409]);
   assert.equal(shipmentNotifications, 2, "Only the winning TTN persistence emits, including overlapping requests.");
-  assert.equal(shipmentCreates, 3, "External TTN creation locking remains a documented limitation; both mocked requests can reach the carrier.");
+  assert.equal(shipmentCreates, 2, "Only the request holding the pre-provider claim can create a waybill.");
   console.log("PASS Batch 1.6: status compatibility; semantic transitions; unknown/negative provider values; locale/escaping; independent toggles; fail-closed settings; sandbox; authorized settings persistence; Admin and cron concurrency. No real DB/network/notifications.");
 }
 

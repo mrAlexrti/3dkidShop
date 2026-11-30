@@ -9,6 +9,7 @@ import { notificationEvents } from "../src/lib/notifications/events";
 import { sourceModule } from "./source-module";
 import * as methods from "../src/lib/payments/payment-method";
 import * as money from "../src/lib/payments/money";
+import * as acceptance from "../src/lib/payments/acceptance";
 
 const originalFetch = globalThis.fetch;
 let externalCalls = 0;
@@ -18,21 +19,26 @@ let telegramMessages = 0;
 const notifications = { emitOrderEvents: async (before: Order, after: Order) => { telegramMessages += notificationEvents(before, after).length; } };
 
 const fixture = () => ({
-  id: "isolated-np", number: "3DK-isolated-np", status: "SHIPPED", paidAt: null, paymentMethod: "cash_on_delivery",
+  id: "isolated-np", number: "3DK-isolated-np", status: "SHIPPED", paidAt: null, paymentStatus: null, paymentMethod: "cash_on_delivery",
   novaPoshtaTtn: "00000000000000", novaPoshtaDeliveredAt: null, novaPoshtaStatus: null, novaPoshtaStatusCode: null, novaPoshtaCodStatus: null, novaPoshtaCodStatusCode: null,
-  novaPoshtaCodAmount: null, total: 199, items: [],
+  novaPoshtaCodAmount: null, novaPoshtaError: null, total: 199, items: [],
 } as unknown as Order);
 const statusFixture = (): NovaPoshtaDocumentStatus => ({
-  ttn: "00000000000000", status: "", statusCode: "", deliveredAt: null,
-  codStatus: "", codStatusCode: "", codAmount: 199, codStatusReliable: true,
+  ttn: "00000000000000", status: "not delivered", statusCode: "", deliveredAt: null,
+  codStatus: "", codStatusCode: "", codAmount: 199, reportedRedeliveryAmount: 199, codStatusReliable: true,
 });
 let order = fixture();
 let providerStatus = statusFixture();
 let writes = 0;
-const cron = sourceModule<{ GET(request: Request): Promise<Response> }>("src/app/api/cron/novaposhta/route.ts", {
+let lookups = 0;
+let providerAvailable = true;
+let administrator = true;
+let delayTracking: (() => Promise<void>) | undefined;
+const bindings = {
   "next/server": { NextResponse },
   "@/lib/prisma": { prisma: { order: {
     findMany: async () => [{ ...order }],
+    findUnique: async ({ where }: Prisma.OrderFindUniqueArgs) => where.id === order.id ? { ...order } : null,
     updateMany: async ({ where, data }: Prisma.OrderUpdateManyArgs) => {
       assert.equal(where?.id, order.id);
       if (!Object.entries(where ?? {}).every(([key, value]) => JSON.stringify(order[key as keyof Order]) === JSON.stringify(value))) return { count: 0 };
@@ -42,13 +48,25 @@ const cron = sourceModule<{ GET(request: Request): Promise<Response> }>("src/app
   } } },
   "@/lib/novaposhta": { getNovaPoshtaDocumentStatuses: async (ttns: string[]) => {
     assert.deepEqual(ttns, [order.novaPoshtaTtn]);
-    return { success: true, statuses: [providerStatus] };
+    lookups++;
+    const status = { ...providerStatus };
+    await delayTracking?.();
+    return providerAvailable ? { success: true, statuses: [status] } : { success: false };
   } },
   "@/lib/notifications/orders": notifications,
   "@/lib/order-status": orderStatus,
   "@/lib/status": statuses,
-  "@/lib/payments/payment-method": methods, "@/lib/payments/money": money,
+  "@/lib/payments/payment-method": methods, "@/lib/payments/money": money, "@/lib/payments/acceptance": acceptance,
   "@/lib/server-env": { readServerEnv: (name: string) => name === "CRON_SECRET" ? "isolated-cron-secret" : "" },
+};
+const shared = sourceModule<typeof import("../src/lib/np-tracking-reconciliation")>("src/lib/np-tracking-reconciliation.ts", bindings);
+const cron = sourceModule<{ GET(request: Request): Promise<Response> }>("src/app/api/cron/novaposhta/route.ts", {
+  ...bindings, "@/lib/np-tracking-reconciliation": shared,
+});
+const adminReconciliation = sourceModule<typeof import("../src/lib/actions/admin-reconciliation")>("src/lib/actions/admin-reconciliation.ts", {
+  ...bindings, "@/lib/np-tracking-reconciliation": shared,
+  "@/lib/actions/require-admin": { requireAdmin: async () => { if (!administrator) throw new Error("Unauthorized"); } },
+  "@/lib/payments/mono": {}, "@/lib/payments/reconciliation": {}, "@/lib/payments/transitions": {},
 });
 
 async function sync() {
@@ -94,6 +112,7 @@ async function verifyProviderNormalization() {
     assert.equal(delivered.codStatus, "paid");
     assert.equal(delivered.codStatusCode, "unmapped-code");
     assert.equal(delivered.codAmount, 199);
+    assert.equal(delivered.reportedRedeliveryAmount, 199);
     assert.equal(negative.deliveredAt, null, "DateScan implies delivery only for existing code 9.");
     assert.equal(negative.codStatus, "not paid");
     assert.equal(redelivery.deliveredAt?.getTime(), new Date(2026, 0, 3).getTime());
@@ -180,9 +199,9 @@ async function verify() {
       if (classification === "DELIVERED") assert.equal(statuses.normalizeDeliveryStage(order), "DELIVERED");
       if (classification === "PAID") assert.equal(statuses.normalizePaymentStage(order), "PAID");
       assert.equal(result.orderStatusChanged, expectedNotificationCount);
-      assert.equal(writes, 1);
-      assert.equal(order.novaPoshtaStatus, status.status || null);
-      assert.equal(order.novaPoshtaStatusCode, status.statusCode || null);
+      assert.equal(writes, originalStatus === "CANCELLED" ? 0 : 1);
+      assert.equal(order.novaPoshtaStatus, originalStatus === "CANCELLED" || initial?.novaPoshtaDeliveredAt ? null : providerStatus.status || null);
+      assert.equal(order.novaPoshtaStatusCode, originalStatus === "CANCELLED" ? null : providerStatus.statusCode || null);
       assert.equal(order.novaPoshtaCodStatus, initial?.paidAt ? null : status.codStatus || null);
       assert.equal(order.novaPoshtaCodStatusCode, initial?.paidAt ? null : status.codStatusCode || null);
       assert.equal(order.novaPoshtaDeliveredAt, providerStatus.deliveredAt ?? initial?.novaPoshtaDeliveredAt ?? null);
@@ -205,6 +224,60 @@ async function verify() {
   await sync();
   assert.equal(order.novaPoshtaStatusCode, "9", "Older non-delivery status cannot erase confirmed delivery.");
   await verifyProviderNormalization();
+
+  order = fixture();
+  const beforeUnauthorized = lookups;
+  administrator = false;
+  await assert.rejects(adminReconciliation.refreshAdminShipment(order.id), /Unauthorized/);
+  administrator = true;
+  assert.equal(await adminReconciliation.refreshAdminShipment(order.novaPoshtaTtn!), "ineligible");
+  assert.equal(lookups, beforeUnauthorized);
+  providerAvailable = false;
+  assert.equal(await adminReconciliation.refreshAdminShipment(order.id), "unavailable");
+  providerAvailable = true;
+  providerStatus = { ...statusFixture(), ttn: "99999999999999", statusCode: "9" };
+  assert.equal(await adminReconciliation.refreshAdminShipment(order.id), "inconsistent");
+  assert.equal(order.paidAt, null);
+  providerStatus = { ...statusFixture(), status: "delivered", statusCode: "9", codStatus: "paid", reportedRedeliveryAmount: null };
+  assert.equal(await adminReconciliation.refreshAdminShipment(order.id), "review");
+  assert.equal(statuses.normalizeDeliveryStage(order), "DELIVERED");
+  assert.equal(order.paidAt, null);
+  providerStatus = { ...providerStatus, reportedRedeliveryAmount: 198 };
+  assert.equal(await adminReconciliation.refreshAdminShipment(order.id), "review");
+  assert.equal(order.paidAt, null);
+  providerStatus = { ...providerStatus, reportedRedeliveryAmount: 199 };
+  let releaseLookup!: () => void;
+  const delayed = new Promise<void>(resolve => { releaseLookup = resolve; });
+  delayTracking = () => { delayTracking = undefined; return delayed; };
+  const pendingLookup = adminReconciliation.refreshAdminShipment(order.id);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const beforeCollectionEvents = telegramMessages;
+  assert.equal(await adminReconciliation.refreshAdminShipment(order.id), "updated");
+  releaseLookup();
+  assert.equal(await pendingLookup, "review");
+  const collectedAt = order.paidAt;
+  assert.ok(collectedAt);
+  assert.equal(order.status, "COMPLETED");
+  assert.equal(telegramMessages, beforeCollectionEvents + 2, "Only the committed completion and COD transition notify");
+  assert.equal(await adminReconciliation.refreshAdminShipment(order.id), "current");
+  assert.equal(order.paidAt, collectedAt);
+  providerStatus = { ...providerStatus, status: "returned to sender", statusCode: "" };
+  assert.equal(await adminReconciliation.refreshAdminShipment(order.id), "review");
+  assert.equal(statuses.normalizeDeliveryStage(order), "RETURNED");
+  assert.equal(order.paidAt, collectedAt);
+  providerStatus = { ...providerStatus, status: "delivered", statusCode: "9" };
+  assert.equal(await adminReconciliation.refreshAdminShipment(order.id), "review");
+  assert.equal(statuses.normalizeDeliveryStage(order), "RETURNED");
+  order = fixture();
+  providerStatus = { ...providerStatus, status: "Видалено", statusCode: "" };
+  assert.equal(await adminReconciliation.refreshAdminShipment(order.id), "review");
+  assert.equal(order.paidAt, null);
+  assert.equal(order.status, "SHIPPED");
+  order = { ...order, status: "CANCELLED" };
+  const beforeCancelled = lookups;
+  assert.equal(await adminReconciliation.refreshAdminShipment(order.id), "ineligible");
+  assert.equal(lookups, beforeCancelled);
+  console.log("PASS FQA-COD-01: authorized stored-waybill refresh, ambiguous/mismatched COD, exact collection, concurrency, repeats, and returned/cancelled protection.");
   assert.equal(externalCalls, 0);
   console.log(`PASS ${cases.length} Nova Poshta cases. Zero real DB/provider/email/Telegram calls.`);
 }

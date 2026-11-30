@@ -72,16 +72,20 @@ async function verify() {
   }
   order = { ...fixture(), paymentProvider: "mono" }; const before = calls; assert.equal((await create()).status, 409); assert.equal(calls, before);
   let codAmount: number | null = 199.29; let reliable = true;
-  const cron = sourceModule<typeof import("../src/app/api/cron/novaposhta/route")>("src/app/api/cron/novaposhta/route.ts", {
+  const bindings = {
     "next/server": { NextResponse }, "@/lib/status": statuses, "@/lib/order-status": orderStatus,
     "@/lib/payments/payment-method": methods, "@/lib/payments/money": money,
     "@/lib/server-env": { readServerEnv: (key: string) => key === "CRON_SECRET" ? "isolated" : "" },
     "@/lib/notifications/orders": { emitOrderEvents: async () => false },
-    "@/lib/novaposhta": { getNovaPoshtaDocumentStatuses: async () => ({ success: true, statuses: [{ ttn: "00000000000000", status: "not delivered", statusCode: "unknown", deliveredAt: null, codStatus: "paid", codStatusCode: "unknown", codAmount, codStatusReliable: reliable }] }) },
+    "@/lib/novaposhta": { getNovaPoshtaDocumentStatuses: async () => ({ success: true, statuses: [{ ttn: "00000000000000", status: "not delivered", statusCode: "unknown", deliveredAt: null, codStatus: "paid", codStatusCode: "unknown", codAmount, reportedRedeliveryAmount: codAmount, codStatusReliable: reliable }] }) },
     "@/lib/payments/acceptance": acceptance, "@/lib/prisma": { prisma: { order: {
       findMany: async () => [{ ...order, novaPoshtaTtn: "00000000000000" }],
       updateMany: async ({ data }: Prisma.OrderUpdateManyArgs) => { Object.assign(order, data); return { count: 1 }; },
     } } },
+  };
+  const shared = sourceModule<typeof import("../src/lib/np-tracking-reconciliation")>("src/lib/np-tracking-reconciliation.ts", bindings);
+  const cron = sourceModule<typeof import("../src/app/api/cron/novaposhta/route")>("src/app/api/cron/novaposhta/route.ts", {
+    ...bindings, "@/lib/np-tracking-reconciliation": shared,
   });
   for (const method of ["cash_on_delivery", "pay_on_pickup"]) {
     for (const evidence of ["positive", "description-only", "wrong-amount", "missing-amount"]) {

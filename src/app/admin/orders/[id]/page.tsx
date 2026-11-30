@@ -14,6 +14,9 @@ import { formatPrice } from "@/lib/utils";
 
 import { orderSizeLabel } from "@/lib/product-variants";
 import { OrderStatusSummary } from "@/components/admin/order-status-summary";
+import { OrderReconciliationButton } from "@/components/admin/order-reconciliation-button";
+import { canRefreshNovaPoshtaShipment } from "@/lib/np-tracking-reconciliation";
+import { canRefreshMonoOrder } from "@/lib/payments/reconciliation";
 import { getLocale } from "@/lib/i18n-server";
 import { translations } from "@/lib/i18n";
 import { statusLabels } from "@/lib/status";
@@ -63,7 +66,10 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
       </div>
 
       <p className="mt-3 text-sm text-ink/70">{translations[locale].notifications.created}: <time dateTime={order.createdAt.toISOString()}>{formatManagerDateTime(order.createdAt, locale)}</time> · {translations[locale].notifications.timezone}</p>
-      <div className="glass mt-6 rounded-xl2 p-4"><OrderStatusSummary order={order} locale={locale} /></div>
+      <div className="glass mt-6 space-y-3 rounded-xl2 p-4">
+        <OrderStatusSummary order={order} locale={locale} />
+        {canRefreshMonoOrder(order) && <OrderReconciliationButton orderId={order.id} locale={locale} kind="payment" />}
+      </div>
       <div className="mt-6 grid gap-6 lg:grid-cols-3">
         <div className="glass min-w-0 rounded-xl2 p-4 shadow-soft sm:p-6 lg:col-span-2">
           <h2 className="mb-4 font-display text-lg">Товари</h2>
@@ -153,6 +159,9 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
                   <Link href={trackingUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-hot underline">
                     {statusCopy.waybill.openTracking}
                   </Link>
+                )}
+                {canRefreshNovaPoshtaShipment(order) && (
+                  <div className="mt-3"><OrderReconciliationButton orderId={order.id} locale={locale} kind="shipment" /></div>
                 )}
               </div>
             ) : (

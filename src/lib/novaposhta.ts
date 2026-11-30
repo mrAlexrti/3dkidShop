@@ -65,6 +65,7 @@ export type NovaPoshtaDocumentStatus = {
   codAmount: number | null;
   // Presentation/card-description/amount fields are not payment evidence.
   codStatusReliable: boolean;
+  reportedRedeliveryAmount: number | null;
 };
 
 function readEnv(name: string) {
@@ -208,6 +209,7 @@ function normalizeDocumentStatus(data: StatusData): NovaPoshtaDocumentStatus {
     codStatusCode: providerCode(data.RedeliveryStatusCode),
     codAmount: parseNovaPoshtaMoney(data.RedeliverySum || data.AfterpaymentOnGoodsCost),
     codStatusReliable: typeof data.RedeliveryStatus === "string" && Boolean(data.RedeliveryStatus.trim()),
+    reportedRedeliveryAmount: parseNovaPoshtaMoney(data.RedeliverySum),
   };
 }
 

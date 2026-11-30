@@ -16,9 +16,12 @@ export function monoEvidence(snapshot: MonoSnapshot): PaymentEvidence {
   }
   // A cancellation request is not a completed refund. Partial/inconsistent financial
   // snapshots require review; never announce full refund/paid from partial evidence.
-  if ((snapshot.status === "success" && snapshot.finalAmount !== undefined && snapshot.finalAmount !== snapshot.amount) ||
-      (snapshot.status === "reversed" && snapshot.finalAmount !== undefined && snapshot.finalAmount !== 0) ||
-      (snapshot.status === "success" && snapshot.finalAmount === undefined && snapshot.cancelList?.some((entry) => entry.status === "success"))) {
+  const completedRefund = snapshot.cancelList?.reduce((total, entry) => entry.status === "success" ? total + entry.amount : total, 0) ?? 0;
+  if ((snapshot.status === "success" && (completedRefund > 0 ||
+        (snapshot.finalAmount !== undefined && snapshot.finalAmount !== snapshot.amount))) ||
+      (snapshot.status === "reversed" && ((snapshot.finalAmount !== undefined && snapshot.finalAmount !== 0) ||
+        (completedRefund > 0 && completedRefund !== snapshot.amount) ||
+        (completedRefund === 0 && snapshot.cancelList?.some(entry => entry.status === "processing"))))) {
     status = "UNKNOWN"; errorCode = "REFUND_RECONCILIATION_REQUIRED";
   }
   return {

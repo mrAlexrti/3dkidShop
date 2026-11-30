@@ -77,6 +77,12 @@ globalThis.fetch = async (input, init) => {
   }
   if (url === "https://api.novaposhta.ua/v2.0/json/" && process.env.NP_API_KEY === "ops02-mock-only") {
     const { apiKey, modelName, calledMethod, methodProperties } = JSON.parse(init?.body ?? await input.text());
+    if (modelName === "TrackingDocument" && calledMethod === "getStatusDocuments" && apiKey === "ops02-mock-only" &&
+        init?.method === "POST" && methodProperties.Documents.length === 1 &&
+        methodProperties.Documents[0].DocumentNumber === "99000000000001") {
+      const status = JSON.parse(readFileSync(join(process.env.BATCH19_QA_DIRECTORY, "qa-tracking.json"), "utf8"));
+      return status ? Response.json({ success: true, data: [status] }) : Response.json({}, { status: 503 });
+    }
     if (apiKey !== "ops02-mock-only" || modelName !== "Address") throw new Error("Invalid synthetic Nova Poshta request");
     if (calledMethod === "searchSettlements") {
       return methodProperties.CityName === "failure"
@@ -96,6 +102,10 @@ globalThis.fetch = async (input, init) => {
   }
   if (target.origin === "https://api.monobank.ua" && target.pathname === "/api/merchant/invoice/status" && init?.headers?.["X-Token"] === "local-mock-only") {
     const invoiceId = target.searchParams.get("invoiceId");
+    if (invoiceId === "qa-reconcile-mono" && init.method === "GET") {
+      const status = JSON.parse(readFileSync(join(process.env.BATCH19_QA_DIRECTORY, "qa-invoice.json"), "utf8"));
+      return status ? Response.json(status) : Response.json({}, { status: 503 });
+    }
     if (invoiceId === "cart_browser_en" || invoiceId === "cart_browser_ua") {
       const en = invoiceId.endsWith("_en");
       return Response.json({ invoiceId, reference: "pay_" + (en ? "e" : "a").repeat(32), status: en ? "created" : "expired",

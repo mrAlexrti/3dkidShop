@@ -126,6 +126,7 @@ add("focused", "catalog", [
 ]);
 add("focused", "admin", [
   ["ADMIN-FILTER", "QA-09/10", "Localize date field constraints and preserve the payment filters' server-side date range validation."],
+  ["FINAL-RECONCILIATION", "FINAL-QA-FIX-01", "Reconcile a stored synthetic invoice and waybill from the bilingual order details using the restricted runtime role."],
 ]);
 add("focused", "performance", [
   ["PERF-01A", null, "Navigate home to catalog, change category, use autocomplete, filter and visit a product twice as a guest."],

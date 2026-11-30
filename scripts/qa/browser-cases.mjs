@@ -391,6 +391,82 @@ export async function runCase(id, browser) {
     }
   }
 
+  if (id === "FINAL-RECONCILIATION") {
+    await localized(1280, "en");
+    const base = {
+      checkoutAcceptance: "ACCEPTED", acceptedAt: new Date("2026-01-01T00:00:00Z"),
+      status: "PROCESSING", customerName: "Synthetic Reconciliation", customerPhone: "0501112222",
+      shippingAddress: "Fixture", city: "Fixture", postalCode: "0", subtotal: 100, total: 100,
+    };
+    const mono = await db.order.create({data: {
+      ...base, number: "QA-REFUND", paymentMethod: "card_online", paymentProvider: "mono", paymentMode: "live",
+      paymentInvoiceId: "qa-reconcile-mono", paymentStatus: "PAID", paymentModifiedAt: base.acceptedAt, paidAt: base.acceptedAt,
+    }});
+    const cod = await db.order.create({data: {
+      ...base, number: "QA-COD-REFRESH", paymentMethod: "cash_on_delivery", novaPoshtaTtn: "99000000000001",
+    }});
+    const noRefs = await db.order.create({data: {...base, number: "QA-NO-REFS", paymentMethod: "cash_on_delivery"}});
+    const orderPath = order => "/admin/orders/" + order.id;
+    await go(orderPath(mono), "/login");
+    await admin();
+    await go(orderPath(noRefs));
+    assert.equal(await evaluate('document.querySelector("#admin-content")?.innerText.includes("Refresh payment status")'), false);
+    assert.equal(await evaluate('document.querySelector("#admin-content")?.innerText.includes("Refresh shipment status")'), false);
+
+    const dashboard = async label => {
+      await go("/admin");
+      const value = await evaluate(`[...document.querySelectorAll(".glass")].find(el => [...el.querySelectorAll("p")].some(p => p.textContent === ${JSON.stringify(label)}))
+        ?.querySelector("p")?.textContent`);
+      assert.match(value ?? "", /\d/);
+      return Math.round(Number(value.replace(/[^\d,]/g, "").replace(",", ".")) * 100);
+    };
+    const button = (label, result) => clickLabel(label, "#admin-content button").then(() => textIncludes(result, "#admin-content"));
+    const initialCollection = await dashboard("Confirmed collections");
+    await go(orderPath(mono));
+    const put = (file, data) => writeFileSync(join(process.env.BATCH19_QA_DIRECTORY, file), JSON.stringify(data));
+    const refund = { invoiceId: mono.paymentInvoiceId, reference: mono.number, amount: 10000, finalAmount: 0, ccy: 980,
+      status: "reversed", modifiedDate: "2026-01-02T00:00:00Z" };
+    put("qa-invoice.json", {...refund, ccy: 840});
+    await button("Refresh payment status", "The provider information does not match this order.");
+    assert.equal((await db.order.findUnique({where: {id: mono.id}})).paymentStatus, "PAID");
+    put("qa-invoice.json", null);
+    await button("Refresh payment status", "Could not check the status. Try again later.");
+    put("qa-invoice.json", refund);
+    await button("Refresh payment status", "Status updated.");
+    await textIncludes("Payment refunded", "#admin-content");
+    const refunded = await db.order.findUniqueOrThrow({where: {id: mono.id}});
+    assert.equal(refunded.paymentStatus, "REFUNDED");
+    assert.equal(refunded.paidAt.getTime(), base.acceptedAt.getTime());
+    await button("Refresh payment status", "Status is already current.");
+    assert.equal(await dashboard("Confirmed collections"), initialCollection - 10000);
+
+    await localized(390, "ua");
+    await go(orderPath(cod));
+    const delivered = { Number: cod.novaPoshtaTtn, StatusCode: "9", Status: "Отримано", ActualDeliveryDate: "02.01.2026" };
+    put("qa-tracking.json", {...delivered, RedeliveryStatus: "paid", AfterpaymentOnGoodsCost: "100.00"});
+    await button("Оновити статус відправлення", "Потрібна ручна перевірка.");
+    const unpaid = await db.order.findUniqueOrThrow({where: {id: cod.id}});
+    assert.ok(unpaid.novaPoshtaDeliveredAt);
+    assert.equal(unpaid.paidAt, null);
+    put("qa-tracking.json", {...delivered, RedeliveryStatus: "paid", RedeliverySum: "99.99"});
+    await button("Оновити статус відправлення", "Потрібна ручна перевірка.");
+    assert.equal((await db.order.findUnique({where: {id: cod.id}})).paidAt, null);
+    put("qa-tracking.json", {...delivered, RedeliveryStatus: "paid", RedeliverySum: "100.00"});
+    await button("Оновити статус відправлення", "Статус оновлено.");
+    const collected = await db.order.findUniqueOrThrow({where: {id: cod.id}});
+    assert.equal(collected.status, "COMPLETED");
+    assert.ok(collected.paidAt);
+    assert.equal(Number(collected.novaPoshtaCodAmount), 100);
+    await button("Оновити статус відправлення", "Статус уже актуальний.");
+    assert.equal((await db.order.findUnique({where: {id: cod.id}})).paidAt.getTime(), collected.paidAt.getTime());
+    await localized(1280, "en");
+    await go(orderPath(cod));
+    await waitFor("#admin-content button");
+    await textIncludes("Refresh shipment status", "#admin-content");
+    assert.equal(await dashboard("Confirmed collections"), initialCollection);
+    return pass("Authenticated bilingual admin controls used only stored references and fixture lookup methods. Full refund and exact COD changed confirmed collections once, delivered and mismatched COD did not, and repeats preserved history.");
+  }
+
   if (id === "PAY-07") {
     const {privateKey, publicKey} = generateKeyPairSync("ec", {namedCurve: "prime256v1"});
     writeFileSync(join(process.env.BATCH19_QA_DIRECTORY, "qa-mono-public.pem"),

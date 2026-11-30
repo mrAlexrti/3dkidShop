@@ -1,12 +1,9 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getNovaPoshtaDocumentStatuses } from "@/lib/novaposhta";
-import { emitOrderEvents } from "@/lib/notifications/orders";
-import { isNovaPoshtaDelivered, isNovaPoshtaCodPaid } from "@/lib/status";
-import { getOrderStatusAfterNovaPoshtaSync } from "@/lib/order-status";
+import { applyNovaPoshtaTracking, findTrackingStatus } from "@/lib/np-tracking-reconciliation";
 import { readServerEnv } from "@/lib/server-env";
-import { CASH_ON_DELIVERY_LABELS, isCashOnDelivery } from "@/lib/payments/payment-method";
-import { moneyMinorUnits } from "@/lib/payments/money";
+import { CASH_ON_DELIVERY_LABELS } from "@/lib/payments/payment-method";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -29,10 +26,6 @@ function isAuthorized(request: Request) {
 
   const authorization = request.headers.get("authorization") || "";
   return authorization === `Bearer ${secret}`;
-}
-
-function statusByTtnKey(ttn: string) {
-  return ttn.replace(/\D/g, "");
 }
 
 export async function GET(request: Request) {
@@ -71,7 +64,6 @@ export async function GET(request: Request) {
     );
   }
 
-  const statusesByTtn = new Map(result.statuses.map((status) => [statusByTtnKey(status.ttn), status]));
   let updated = 0;
   let errors = 0;
   let orderStatusChanged = 0;
@@ -80,7 +72,7 @@ export async function GET(request: Request) {
     const ttn = order.novaPoshtaTtn;
     if (!ttn) continue;
 
-    const status = statusesByTtn.get(statusByTtnKey(ttn));
+    const status = findTrackingStatus(ttn, result.statuses);
     if (!status) {
       errors += 1;
       await prisma.order.updateMany({
@@ -93,46 +85,9 @@ export async function GET(request: Request) {
       continue;
     }
 
-    const deliveredNow = isNovaPoshtaDelivered(status);
-    const deliveredPreviously = Boolean(order.novaPoshtaDeliveredAt) ||
-      isNovaPoshtaDelivered({ status: order.novaPoshtaStatus ?? "", statusCode: order.novaPoshtaStatusCode ?? "" });
-    const codAmountMatches = status.codAmount !== null && moneyMinorUnits(String(status.codAmount)) === moneyMinorUnits(order.total.toString());
-    const codPaidNow = !order.paymentProvider && isCashOnDelivery(order.paymentMethod) && status.codStatusReliable && codAmountMatches && isNovaPoshtaCodPaid(status);
-    const deliveredAt = status.deliveredAt ?? order.novaPoshtaDeliveredAt;
-    const paidAt = order.paidAt ?? (codPaidNow ? new Date() : null);
-    const nextOrderStatus = getOrderStatusAfterNovaPoshtaSync({
-      currentStatus: order.status,
-      isDelivered: Boolean(deliveredAt) || deliveredNow || deliveredPreviously,
-      isPaid: Boolean(paidAt) && !["REFUNDED", "FAILED", "CANCELLED"].includes(order.paymentStatus ?? ""),
-    });
-    const data = {
-      ...(nextOrderStatus !== order.status ? { status: nextOrderStatus } : {}),
-      paidAt,
-      novaPoshtaStatus: deliveredPreviously && !deliveredNow ? order.novaPoshtaStatus : status.status || null,
-      novaPoshtaStatusCode: deliveredPreviously && !deliveredNow ? order.novaPoshtaStatusCode : status.statusCode || null,
-      novaPoshtaDeliveredAt: deliveredAt,
-      novaPoshtaCodStatus: order.paidAt && !codPaidNow ? order.novaPoshtaCodStatus : status.codStatus || null,
-      novaPoshtaCodStatusCode: order.paidAt && !codPaidNow ? order.novaPoshtaCodStatusCode : status.codStatusCode || null,
-      novaPoshtaCodAmount: order.paidAt && !codPaidNow ? order.novaPoshtaCodAmount : status.codAmount,
-      novaPoshtaSyncedAt: new Date(),
-      novaPoshtaError: null,
-    };
-    // Compare every state input used above. Another cron, payment callback or
-    // Admin edit can win, but this stale snapshot cannot overwrite it or notify.
-    const changed = await prisma.order.updateMany({
-      where: {
-        id: order.id, status: order.status, paidAt: order.paidAt,
-        paymentStatus: order.paymentStatus, novaPoshtaTtn: ttn,
-        novaPoshtaStatus: order.novaPoshtaStatus, novaPoshtaStatusCode: order.novaPoshtaStatusCode,
-        novaPoshtaDeliveredAt: order.novaPoshtaDeliveredAt, novaPoshtaSyncedAt: order.novaPoshtaSyncedAt,
-        novaPoshtaCodStatus: order.novaPoshtaCodStatus, novaPoshtaCodStatusCode: order.novaPoshtaCodStatusCode,
-      },
-      data,
-    });
-    if (changed.count !== 1) continue;
-    if (nextOrderStatus !== order.status) orderStatusChanged += 1;
-    await emitOrderEvents(order, { ...order, ...data });
-    updated += 1;
+    const applied = await applyNovaPoshtaTracking(order, status);
+    if (applied.orderStatusChanged) orderStatusChanged += 1;
+    if (applied.changed) updated += 1;
   }
 
   return NextResponse.json({

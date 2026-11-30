@@ -51,7 +51,7 @@ const env = { ...safeEnv, DATABASE_URL: "postgresql://unused@127.0.0.1:1/unused"
   ADMIN_PASSWORD_HASH: bcrypt.hashSync("isolated-admin-password", "$2a$10$......................"), BATCH19_MAIL_LOG: join(directory, "mail.ndjson"),
   BATCH19_QA_DIRECTORY: directory, BATCH19_QA_MARKER: marker, VERCEL: "", VERCEL_ENV: "" };
 env.PGSSLMODE = "disable";
-if (qaCases.some(id => id.startsWith("DEL-") || id === "UX-15-16")) env.NP_API_KEY = "ops02-mock-only";
+if (qaCases.some(id => id.startsWith("DEL-") || id === "UX-15-16" || id === "FINAL-RECONCILIATION")) env.NP_API_KEY = "ops02-mock-only";
 writeFileSync(env.BATCH19_MAIL_LOG, "");
 
 function run(file, args, options = {}) {
@@ -146,6 +146,9 @@ try {
       ON public."Order" TO app_3dkid;
     GRANT SELECT, INSERT, UPDATE ON public."OrderNotification" TO app_3dkid;
     INSERT INTO public."User" (id,email,role) VALUES ('qa_existing_admin','admin@example.test','ADMIN');`]);
+  // Exercise only the shipment columns already writable in the OPS baseline.
+  if (qaCases.includes("FINAL-RECONCILIATION")) await sql(["-c", `GRANT UPDATE ("novaPoshtaStatus","novaPoshtaStatusCode","novaPoshtaDeliveredAt",
+    "novaPoshtaCodStatus","novaPoshtaCodStatusCode","novaPoshtaCodAmount","novaPoshtaSyncedAt","novaPoshtaError") ON public."Order" TO app_3dkid`]);
   // Match the existing Site Content permissions for the isolated admin editor test.
   if (ux07 || favicon) await sql(["-c", 'GRANT INSERT, UPDATE, DELETE ON public."SiteContent" TO app_3dkid']);
   await file("docs/release/batch-1.8.1-filaments.sql", ["-c", "SET batch181.reviewed_execution='filaments-reviewed'"]);

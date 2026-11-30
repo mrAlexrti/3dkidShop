@@ -1,5 +1,7 @@
 # 3D Kid Final QA
 
+FINAL-QA-FIX-01 adds separate local reconciliation retest evidence. The report below retains the original Production results. Live COD collection evidence and operator acceptance remain open. [Implementation and targeted retest](final-qa-fix-01.md) · [Coverage matrix](final-qa-coverage-matrix.md#final-qa-fix-01-retest)
+
 **FINAL QA IDENTIFIED BLOCKING DEFECTS — CORRECTION REQUIRED BEFORE OPERATOR LIVE ACCEPTANCE.**
 
 The public storefront passed bilingual smoke checks. Most critical checkout, account, payment and notification flows passed isolated tests. Two operational gaps block technical launch readiness. A missed Monobank refund event can leave the store showing a captured payment indefinitely, and the current Production configuration leaves operators without a tested way to reconcile delivered COD orders back into storefront delivery and payment state. Neither finding is evidence of an actual affected live order.

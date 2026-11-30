@@ -36,6 +36,8 @@ process.env.ONLINE_PAYMENT_MODE = "sandbox";
 process.env.CRON_SECRET = "isolated-cron-secret";
 const db = new PaymentMemory();
 let querySnapshot: Record<string, unknown>;
+let delayStatus: (() => Promise<void>) | undefined;
+let statusFailure = false;
 const snapshot = (changes: Record<string, unknown> = {}) => ({ invoiceId: "invoice_1", reference: "3DK-isolated", amount: 19900, ccy: 980,
   status: "created", modifiedDate: new Date(timestamp).toISOString(), ...changes });
 
@@ -46,7 +48,15 @@ globalThis.fetch = async (input, init) => {
   assert.equal((init?.headers as Record<string, string>)["X-Token"], "isolated-mono-fixture-token");
   assert.equal(init?.redirect, "error");
   if (url.endsWith("/pubkey")) { keyCalls++; return Response.json({ key: signing.publicKey.export({ type: "spki", format: "pem" }).toString().length && Buffer.from(signing.publicKey.export({ type: "spki", format: "pem" })).toString("base64") }); }
-  if (url.includes("/invoice/status?")) { statusCalls++; return Response.json(querySnapshot); }
+  if (url.includes("/invoice/status?")) {
+    statusCalls++;
+    assert.equal(init?.method, "GET");
+    assert.equal(init?.body, undefined);
+    if (statusFailure) throw new DOMException("Isolated timeout", "TimeoutError");
+    const result = Response.json(querySnapshot);
+    await delayStatus?.();
+    return result;
+  }
   assert.equal(url, "https://api.monobank.ua/api/merchant/invoice/create"); creates++;
   assert.equal(init?.method, "POST");
   const body = JSON.parse(String(init?.body));
@@ -87,6 +97,12 @@ const reconcile = sourceModule<typeof import("../src/lib/payments/reconciliation
 const cron = sourceModule<typeof import("../src/app/api/cron/payments/route")>("src/app/api/cron/payments/route.ts", {
   "@/lib/notifications/outbox": { recoverNotificationOutbox: async () => ({}) },
   "next/server": { NextResponse }, "node:crypto": crypto, "@/lib/server-env": serverEnv, "@/lib/payments/reconciliation": reconcile,
+});
+let adminAllowed = true;
+const adminReconciliation = sourceModule<typeof import("../src/lib/actions/admin-reconciliation")>("src/lib/actions/admin-reconciliation.ts", {
+  "@/lib/actions/require-admin": { requireAdmin: async () => { if (!adminAllowed) throw new Error("Unauthorized"); } },
+  "@/lib/prisma": { prisma: db }, "@/lib/payments/mono": mono, "@/lib/payments/reconciliation": reconcile,
+  "@/lib/payments/transitions": lifecycle, "@/lib/novaposhta": {}, "@/lib/np-tracking-reconciliation": {},
 });
 const loadAction = (numberModule = numbers) => {
   const create = sourceModule<typeof import("../src/lib/actions/create-order")>("src/lib/actions/create-order.ts", {
@@ -156,6 +172,44 @@ async function verify() {
   console.log("OBSERVED FQA-PAY-01: the due-payment sweep leaves a captured payment PAID when its reversal webhook is missing.");
   await post(reversal);
   assert.equal(db.orders[0].paymentStatus, "REFUNDED"); assert.equal(db.products[0].stock, 4);
+  const capture = () => reset({ paymentStatus: "PAID", paidAt: new Date(timestamp), paymentModifiedAt: new Date(timestamp),
+    paymentNextCheckAt: null, paymentProviderStatus: "success" });
+  capture();
+  const callsBeforeAdmin = statusCalls;
+  const createsBeforeAdmin = creates;
+  adminAllowed = false;
+  await assert.rejects(adminReconciliation.refreshAdminPayment("o1"), /Unauthorized/);
+  adminAllowed = true;
+  assert.equal(await adminReconciliation.refreshAdminPayment("invoice_1"), "ineligible");
+  assert.equal(statusCalls, callsBeforeAdmin);
+  statusFailure = true;
+  assert.equal(await adminReconciliation.refreshAdminPayment("o1"), "unavailable");
+  statusFailure = false;
+  for (const patch of [{ invoiceId: "other_invoice" }, { reference: "3DK-other" }, { amount: 59900 }, { ccy: 840 }, { modifiedDate: "invalid" }]) {
+    querySnapshot = { ...reversal, ...patch };
+    assert.equal(await adminReconciliation.refreshAdminPayment("o1"), "inconsistent");
+    assert.equal(db.orders[0].paymentStatus, "PAID");
+  }
+  querySnapshot = { ...reversal, finalAmount: 9900, cancelList: [{ status: "success", amount: 10000, ccy: 980 }] };
+  assert.equal(await adminReconciliation.refreshAdminPayment("o1"), "review");
+  assert.equal(db.orders[0].paymentStatus, "PAID");
+  assert.equal(db.orders[0].paymentErrorCode, "REFUND_RECONCILIATION_REQUIRED");
+  querySnapshot = reversal;
+  const refreshed = await Promise.all([adminReconciliation.refreshAdminPayment("o1"), adminReconciliation.refreshAdminPayment("o1")]);
+  assert.deepEqual(refreshed.sort(), ["current", "updated"]);
+  assert.equal(db.orders[0].paymentStatus, "REFUNDED");
+  assert.equal(db.orders[0].paymentNextCheckAt, null);
+  assert.equal((db.orders[0].paidAt as Date).getTime(), timestamp);
+  assert.equal(db.events.filter(event => event === "PAYMENT_REFUNDED").length, 1);
+  assert.equal(await adminReconciliation.refreshAdminPayment("o1"), "current");
+  capture();
+  querySnapshot = snapshot({ status: "success" });
+  delayStatus = async () => { delayStatus = undefined; assert.equal((await post(reversal)).status, 200); };
+  assert.equal(await adminReconciliation.refreshAdminPayment("o1"), "current");
+  assert.equal(db.orders[0].paymentStatus, "REFUNDED");
+  assert.equal(db.events.filter(event => event === "PAYMENT_REFUNDED").length, 1);
+  assert.equal(creates, createsBeforeAdmin);
+  console.log("PASS FQA-PAY-01: authenticated stored-invoice lookup, timeout and identity guards, partial review, concurrent refresh, webhook race, once-only reversal.");
   for (const patch of [{ status: "failure" }, { status: "failure", errCode: "8002" }, { status: "expired" }]) {
     reset(); const before = structuredClone(db.products);
     await Promise.all([post(snapshot(patch)), post(snapshot(patch))]);

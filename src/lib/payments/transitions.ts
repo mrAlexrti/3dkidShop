@@ -41,11 +41,15 @@ async function dispatch(transition: Transition | null) {
   catch { console.warn("Payment saved; notification delivery unavailable."); }
 }
 
-export async function applyPaymentEvidence(evidence: PaymentEvidence, options: { authenticatedInvoiceBinding?: boolean; authoritativeSnapshot?: boolean } = {}): Promise<Outcome> {
+export async function applyPaymentEvidence(evidence: PaymentEvidence, options: {
+  authenticatedInvoiceBinding?: boolean;
+  authoritativeSnapshot?: boolean;
+  expectedOrderId?: string;
+} = {}): Promise<Outcome> {
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
       const result = await prisma.$transaction(async (tx): Promise<{ outcome: Outcome; transition?: Transition }> => {
-        const order = await tx.order.findFirst({ where: paymentReferenceWhere(evidence.reference), include: { items: true } });
+        const order = await tx.order.findFirst({ where: { id: options.expectedOrderId, ...paymentReferenceWhere(evidence.reference) }, include: { items: true } });
         if (!order) return { outcome: "not_found" };
         if (order.paymentProvider !== evidence.provider || !["sandbox", "live"].includes(order.paymentMode ?? "") ||
             evidence.currency !== 980 || moneyMinorUnits(order.total.toString()) !== evidence.amount ||
@@ -53,6 +57,11 @@ export async function applyPaymentEvidence(evidence: PaymentEvidence, options: {
         // A signature/reference alone cannot bind a new invoice. The caller must
         // additionally query that invoice with this merchant's token first.
         if (!order.paymentInvoiceId && !options.authenticatedInvoiceBinding) return { outcome: "unbound" };
+        // A manual lookup may race a reversal webhook. Keep the finalized refund
+        // and its diagnostics even if the provider serves a conflicting snapshot.
+        if (options.expectedOrderId && order.paymentStatus === "REFUNDED") {
+          return { outcome: evidence.status === "REFUNDED" ? "duplicate" : "stale" };
+        }
         // A provider-confirmed removal is final for unpaid evidence. Record any
         // later financial evidence through the usual acceptance and audit path.
         if (order.paymentErrorCode === INVOICE_INVALIDATED && !["PAID", "REFUNDED"].includes(evidence.status)) return { outcome: "stale" };
@@ -80,7 +89,9 @@ export async function applyPaymentEvidence(evidence: PaymentEvidence, options: {
           if (order.checkoutAcceptance === "PROVISIONAL" && ["FAILED", "CANCELLED"].includes(order.paymentStatus ?? "") && terminalReviewDue(order)) {
             await tx.order.updateMany({ where: paymentSnapshotWhere(order), data: { checkoutAcceptance: "REVIEW", paymentNextCheckAt: null } });
           }
-          if (order.paymentProviderStatus === evidence.providerStatus && order.paymentStatus === evidence.status) return { outcome: "duplicate" };
+          if (order.paymentProviderStatus === evidence.providerStatus &&
+              (order.paymentStatus === evidence.status ||
+                (options.expectedOrderId && evidence.errorCode !== null && order.paymentErrorCode === evidence.errorCode))) return { outcome: "duplicate" };
           if (!options.authoritativeSnapshot) {
             if (evidence.status === "PAID" && !order.paidAt) {
               const changed = await tx.order.updateMany({ where: paymentSnapshotWhere(order), data: {
