@@ -33,6 +33,7 @@ export const translations = {
     materials: {"heading":"Матеріали:","adminTitle":"Матеріали та роздільник","ua":"Матеріали (UA)","en":"Матеріали (EN)","motif":"Символ або візерунок роздільника","help":"Необов’язково. Зміни застосовуються після збереження товару. Порожній EN використовує український текст.","preview":"Попередній перегляд роздільника","invalid":"Використайте короткий візерунок (до 8 символів), без перенесення рядка."},
     adminSafety: {"categoryMissing":"Категорію «{name}» не знайдено. Оновіть список.","categoryFailed":"Не вдалося видалити категорію «{name}». Повторіть спробу.","categoryReference":"Категорія «{name}» має захищені залежності. Пов’язані дані не змінено.","cancel":"Скасувати","delete":"Видалити","product":"Ви впевнені, що хочете видалити товар «{name}»?","category":"Ви впевнені, що хочете видалити категорію «{name}»?","archive":"Приховати товар «{name}»? Дані та історія залишаться збереженими.","savedRemoval":"Прибрати «{name}» після збереження? Зміна застосовується лише після успішного збереження товару.","retire":"Прибрати з продажу «{name}» після збереження? Ідентифікатор та історія залишаться збереженими.","mode":"Зміна конфігурації прибере несумісні збережені варіанти з продажу після збереження. Продовжити?","apply":"Підтвердити","photo":"Фото","allSizes":"Усі збережені розміри"},
     variantConfig: {
+      customSizeOrder: "Порядок нестандартних розмірів",
       title: "Варіанти товару", color: "Колір", size: "Розмір", useColor: "Використовувати колір", useSize: "Використовувати розмір",
       history: "Історія прибраних варіантів", previous: "Назад", next: "Далі", historyWarning: "Перехід до іншої сторінки історії скине незбережені зміни. Зберегли потрібні дані?",
       basePriceHelp: "Базова ціна діє для товару без параметрів. Кожне поєднання має власну повну ціну.",
@@ -174,7 +175,7 @@ export const translations = {
     // Товар
     product: {
       viewImage: "Переглянути зображення",
-      gallery: { playAnimation: "Відтворити анімацію", pauseAnimation: "Зупинити анімацію", previous: "Попереднє фото", next: "Наступне фото", open: "Збільшити фото", close: "Закрити перегляд фото", zoomIn: "Збільшити масштаб", zoomOut: "Зменшити масштаб", position: "Фото {current} з {total}", hint: "Стрілки — змінити фото, Escape — закрити. Збільшене фото можна прокручувати." },
+      gallery: { animation: "Анімація", openAnimation: "Збільшити анімацію", mediaPosition: "Елемент {current} з {total}", playAnimation: "Відтворити анімацію", pauseAnimation: "Зупинити анімацію", previous: "Попереднє фото", next: "Наступне фото", open: "Збільшити фото", close: "Закрити перегляд фото", zoomIn: "Збільшити масштаб", zoomOut: "Зменшити масштаб", position: "Фото {current} з {total}", hint: "Стрілки — змінити фото, Escape — закрити. Збільшене фото можна прокручувати." },
       optionLabels: { "Розмір": "Розмір", "Маленький": "Маленький", "Середній": "Середній", "Великий": "Великий" },
       addToCart:       "Додати до кошика",
       characteristics:"Характеристики",
@@ -559,6 +560,7 @@ export const translations = {
     materials: {"heading":"Materials:","adminTitle":"Materials and divider","ua":"Materials (UA)","en":"Materials (EN)","motif":"Divider symbol or motif","help":"Optional. Changes apply after saving the product. Empty English content falls back to Ukrainian.","preview":"Live divider preview","invalid":"Use a short motif (up to 8 symbols), without line breaks."},
     adminSafety: {"categoryMissing":"Category “{name}” was not found. Refresh the list.","categoryFailed":"Could not delete category “{name}”. Try again.","categoryReference":"Category “{name}” has protected dependencies. Related data was preserved.","cancel":"Cancel","delete":"Delete","product":"Are you sure you want to delete product “{name}”?","category":"Are you sure you want to delete category “{name}”?","archive":"Hide product “{name}”? Data and history will be preserved.","savedRemoval":"Remove “{name}” when saved? This change applies only after the product is successfully saved.","retire":"Retire “{name}” when saved? Its identity and history will be preserved.","mode":"Changing configuration will retire incompatible saved variants when saved. Continue?","apply":"Confirm","photo":"Photo","allSizes":"All saved sizes"},
     variantConfig: {
+      customSizeOrder: "Custom size order",
       title: "Product variants", color: "Color", size: "Size", useColor: "Enable color", useSize: "Enable size",
       history: "Retired variant history", previous: "Previous", next: "Next", historyWarning: "Opening another history page discards unsaved changes. Have you saved the values you need?",
       basePriceHelp: "The base price applies to a simple product. Each configured combination has its own full price.",
@@ -696,7 +698,7 @@ export const translations = {
     },
     product: {
       viewImage: "View image",
-      gallery: { playAnimation: "Play animation", pauseAnimation: "Stop animation", previous: "Previous photo", next: "Next photo", open: "Enlarge photo", close: "Close photo viewer", zoomIn: "Zoom in", zoomOut: "Zoom out", position: "Photo {current} of {total}", hint: "Arrow keys change photos; Escape closes. Scroll or pan a zoomed photo." },
+      gallery: { animation: "Animation", openAnimation: "Enlarge animation", mediaPosition: "Item {current} of {total}", playAnimation: "Play animation", pauseAnimation: "Stop animation", previous: "Previous photo", next: "Next photo", open: "Enlarge photo", close: "Close photo viewer", zoomIn: "Zoom in", zoomOut: "Zoom out", position: "Photo {current} of {total}", hint: "Arrow keys change photos; Escape closes. Scroll or pan a zoomed photo." },
       optionLabels: { "Розмір": "Size", "Маленький": "Small", "Середній": "Medium", "Великий": "Large" },
       addToCart:       "Add to Cart",
       characteristics: "Specifications",

@@ -85,6 +85,19 @@ Application baseline `e79a68978ed5d14604d02e956bfc0004992163f3`. One numbered ro
 
 Key records are linked in the [Final QA report](final-qa-report.md). The [operator checklist](final-qa-operator-checklist.md) sequences manual participation and provider evidence.
 
+## FINAL-QA-FIX-02 evidence
+
+The original rows remain historical. The operator's identifiers FQA-UX-01 and FQA-UX-02 in this batch refer to size ordering and the requested detail GIF feature. The earlier contrast and mixed-admin-language findings remain separately documented and open.
+
+| Scenario | Outcome | Evidence |
+| --- | --- | --- |
+| M01.1 Mobile UX | PASS — operator reported | 24/24. Homepage/navigation 5/5, catalog 7/7, product details 6/6, cart/checkout 6/6. Standard size ordering remains pending a live spot check of this correction. |
+| M01.2 Branch/locker search by address and number and destination selection | PASS — operator reported | Live Production search and selection. The operator did not observe a continuation control. |
+| FQA-NP-01 continuations and large result sets | PASS — newly executed, mocked | 50-result pages, exact-number query, later-page selection proof, duplicate suppression, stale requests, failures and rate limiting. Historical Irpin evidence applies. Live continuation is conditional on a broad matching query. |
+| FQA-UX-01 size order and FQA-UX-02 detail gallery | PASS — newly executed, local | Focused Edge at 360/390/430/1280 px, static size fixtures, recorded deferred media requests, catalog regression and screenshots. Physical-phone spot check remains open for these changes. [Implementation and retest](final-qa-fix-02.md). |
+| M02 Public Google OAuth | PASS — operator reported | 6/6. Fresh authentication, no warning, published branding, account entry, logout and repeat sign-in to the same account. Deliberate account linking remains separate if still pending. |
+| M03.1 Online checkout preparation | PASS — operator reported | 8/8 through comment entry. Earlier Monobank payment and settlement history was reported separately. M03.2 payment submission and subsequent live checks remain open. |
+
 ## FINAL-QA-FIX-01 retest
 
 The original rows above retain the findings on the deployed baseline. These candidate rows add separate evidence while live acceptance remains open.

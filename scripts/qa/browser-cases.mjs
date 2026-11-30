@@ -642,6 +642,108 @@ export async function runCase(id, browser) {
     return pass("In UA and EN, date field constraints show the app locale, focus and clear in place. The server still reports an invalid date range.");
   }
 
+  if (id === "FINAL-GALLERY") {
+    const gif = "https://preview.example.test/a.gif";
+    await db.product.update({ where: { id: "qa_product" }, data: { hoverGifUrl: null } });
+    await db.product.update({ where: { id: "qa_native" }, data: { hoverGifUrl: gif } });
+    await db.productImage.createMany({ data: [
+      { id: "qa_gif_pink", productId: "qa_native", url: "/seo/brand-mark.png", order: 0, colorValueId: "pink" },
+      { id: "qa_gif_universal", productId: "qa_native", url: "/seo/store-share.jpg", order: 1 },
+    ] });
+    await db.productOptionValue.update({ where: { id: "medium" }, data: { displayPosition: 0 } });
+    await db.productOptionValue.update({ where: { id: "small" }, data: { displayPosition: 90 } });
+    const gallery = ".sf-product-gallery";
+    const gifImage = `img[src="${gif}"]`;
+    const loaded = scope => until(() => evaluate(`[...document.querySelectorAll(${JSON.stringify(scope + " " + gifImage)})].some(image => image.complete && image.naturalWidth > 0 && getComputedStyle(image).opacity === "1")`), "active GIF decoded");
+    const absent = () => evaluate(`!document.querySelector(${JSON.stringify(gifImage)})`);
+    const resourceCount = () => evaluate(`performance.getEntriesByName(${JSON.stringify(gif)}).length`);
+    const thumb = gallery + " .sf-gallery-thumbnails button:last-child";
+    const dialog = gallery + " dialog[open]";
+    const byAria = (scope, label) => scope + ` button[aria-label="${label}"]`;
+    const buttonLabels = scope => evaluate(`[...document.querySelectorAll(${JSON.stringify(scope)})].map(e => e.textContent.trim())`);
+    const requests = [];
+    const press = async (key, windowsVirtualKeyCode) => {
+      await send("Input.dispatchKeyEvent", {type: "keyDown", key, code: key, windowsVirtualKeyCode});
+      await send("Input.dispatchKeyEvent", {type: "keyUp", key, code: key, windowsVirtualKeyCode});
+    };
+    for (const [width, locale] of [[360, "ua"], [390, "en"], [430, "ua"], [1280, "en"]]) {
+      const ua = locale === "ua";
+      const play = ua ? "Відтворити анімацію" : "Play animation";
+      const stop = ua ? "Зупинити анімацію" : "Stop animation";
+      const animationLabel = ua ? "Анімація" : "Animation";
+      await localized(width, locale);
+      await go("/product/qa-colors");
+      await waitFor(thumb);
+      const beforeActivation = await resourceCount();
+      assert.equal(beforeActivation, 0);
+      assert.equal(await absent(), true);
+      assert.match(await read(thumb, "ariaLabel"), new RegExp("^" + animationLabel + ":"));
+      assert.equal(await read(thumb, "ariaPressed"), "false");
+      assert.match(decodeURIComponent(await read(thumb + " img", "src")), /brand-mark\.png/);
+      const sizeButtons = ".sf-product-options fieldset:nth-of-type(2) button";
+      assert.deepEqual(await buttonLabels(sizeButtons), ua ? ["Малий","Середній","Великий","Міні 3 см"] : ["Small","Medium","Large","Mini 3 cm"]);
+      assert.equal(await evaluate(`!document.querySelector('${sizeButtons}[aria-pressed="true"]')`), true);
+      await clickLabel(ua ? "Рожевий" : "Pink", ".sf-product-options fieldset:first-of-type button");
+      assert.equal(await read(sizeButtons + ":nth-child(3)", "disabled"), true);
+      await clickLabel(ua ? "Малий" : "Small", sizeButtons);
+      await textIncludes("200", ".sf-product-options p[aria-live]");
+      await until(async () => /brand-mark\.png/.test(decodeURIComponent(await read(gallery + " button[aria-haspopup] img", "src") ?? "")), "pink variant photo");
+      await click(thumb);
+      await loaded(gallery);
+      const afterActivation = await resourceCount();
+      assert.ok(afterActivation >= 1);
+      requests.push({width, locale, beforeActivation, afterActivation});
+      await click(byAria(gallery, stop));
+      assert.equal(await absent(), true);
+      await click(byAria(gallery, play));
+      await loaded(gallery);
+      if (width === 390) await browser.capture("final-qa-fix-02", "gallery-en-390", gallery);
+      await click(gallery + " button[aria-haspopup]");
+      await loaded(dialog);
+      assert.equal(await evaluate(`!document.querySelector(${JSON.stringify(dialog + " button[aria-pressed]")})`), true);
+      if (width === 1280) await browser.capture("final-qa-fix-02", "fullscreen-en-1280", dialog);
+      await click(byAria(dialog, stop));
+      assert.equal(await absent(), true);
+      await click(byAria(dialog, play));
+      await loaded(dialog);
+      if (width === 390) {
+        const rect = await evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(dialog + " " + gifImage)}).getBoundingClientRect();return {x:r.left,y:r.top,w:r.width,h:r.height}})()`);
+        const y = Math.round(rect.y + rect.h/2);
+        await send("Input.dispatchTouchEvent", {type:"touchStart",touchPoints:[{x:Math.round(rect.x+rect.w*0.3),y}]});
+        await send("Input.dispatchTouchEvent", {type:"touchMove",touchPoints:[{x:Math.round(rect.x+rect.w*0.7),y}]});
+        await send("Input.dispatchTouchEvent", {type:"touchEnd",touchPoints:[]});
+      } else await press("ArrowLeft", 37);
+      await until(absent, "ordinary fullscreen photo restored");
+      await clickLabel(ua ? "Збільшити масштаб" : "Zoom in", dialog + " button");
+      await textIncludes(ua ? "Зменшити масштаб" : "Zoom out", dialog);
+      await press("ArrowRight", 39);
+      await loaded(dialog);
+      await press("Escape", 27);
+      await until(absent, "closing stops playback");
+      await until(() => evaluate(`!document.querySelector(${JSON.stringify(dialog)})`), "viewer closed");
+      await click(gallery + " button[aria-haspopup]");
+      await loaded(dialog);
+      await press("Escape", 27);
+      await clickLabel(ua ? "Середній" : "Medium", sizeButtons);
+      assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(gallery + ' button[aria-label^="' + animationLabel + ':"]')}).length`), 1);
+    }
+    await send("Emulation.setEmulatedMedia", {features:[{name:"prefers-reduced-motion",value:"reduce"}]});
+    await go("/product/qa-colors");
+    await click(thumb);
+    assert.equal(await absent(), true);
+    assert.equal(await resourceCount(), 0);
+    await click(gallery + " button[aria-haspopup]");
+    await waitFor(dialog + ' button[aria-label="Play animation"]');
+    assert.equal(await absent(), true);
+    assert.equal(await resourceCount(), 0);
+    await click(byAria(dialog, "Play animation"));
+    await loaded(dialog);
+    await go("/product/qa-cat");
+    assert.equal(await absent(), true);
+    assert.equal(await evaluate(`!document.querySelector('${gallery} button[aria-label^="Animation:"]')`), true);
+    return pass("UA/EN at 360/390/430/1280 px, semantic sizes, variant price and photo, deferred GIF fetch, autoplay, explicit reduced-motion override, gallery and fullscreen stop/restart, keyboard/touch navigation and photo zoom.", { requests });
+  }
+
   if (id === "UX-17-18") {
     const suite = "prelaunch-ux17-ux18";
     const first = '.sf-product-card:has(h3 a[href="/product/qa-cat"]) .sf-product-visual';

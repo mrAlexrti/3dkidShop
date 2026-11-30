@@ -17,7 +17,7 @@ export async function syncProductSizes(tx: Prisma.TransactionClient, productId: 
   if (!group) group = { ...await tx.productOption.create({ data: { productId, name: "Розмір" } }), values: [] };
   await tx.productOptionValue.deleteMany({ where: { optionId: group.id, price: { not: null }, id: { notIn: sizes.flatMap((size) => size.id ? [size.id] : []) } } });
   for (const size of sizes) {
-    const data = { value: size.labelUa, valueEn: size.labelEn || null, price: size.price, note: size.noteUa || null, noteEn: size.noteEn || null };
+    const data = { value: size.labelUa, valueEn: size.labelEn || null, price: size.price, note: size.noteUa || null, noteEn: size.noteEn || null, displayPosition: size.displayPosition };
     if (size.id) await tx.productOptionValue.update({ where: { id: size.id }, data });
     else await tx.productOptionValue.create({ data: { ...data, optionId: group.id } });
   }

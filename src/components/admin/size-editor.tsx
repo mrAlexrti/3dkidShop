@@ -5,19 +5,20 @@ import { useLangStore } from "@/store/lang-store";
 import type { LegacySize, SizeVariant } from "@/lib/product-variants";
 import { ConfirmButton, EditorRemoveButton, namedConfirmation } from "./confirm-button";
 
-type Draft = { key: string; id?: string; labelUa: string; labelEn: string; price: string; noteUa: string; noteEn: string };
-const emptySize = (): Draft => ({ key: crypto.randomUUID(), labelUa: "", labelEn: "", price: "", noteUa: "", noteEn: "" });
+type Draft = { key: string; id?: string; labelUa: string; labelEn: string; price: string; noteUa: string; noteEn: string; displayPosition: string };
+const emptySize = (): Draft => ({ key: crypto.randomUUID(), labelUa: "", labelEn: "", price: "", noteUa: "", noteEn: "", displayPosition: "" });
 
 export function SizeEditor({ defaults = [], legacySizes = [] }: { defaults?: SizeVariant[]; legacySizes?: LegacySize[] }) {
   const { t } = useLangStore();
   const text = t.admin.sizes;
   const [state, setState] = useState(() => ({
     enabled: defaults.length > 0, dirty: false,
-    sizes: defaults.map((size): Draft => ({ key: size.id, id: size.id, labelUa: size.labelUa, labelEn: size.labelEn ?? "", price: size.price?.toString() ?? "", noteUa: size.noteUa ?? "", noteEn: size.noteEn ?? "" })),
+    sizes: defaults.map((size): Draft => ({ key: size.id, id: size.id, labelUa: size.labelUa, labelEn: size.labelEn ?? "", price: size.price?.toString() ?? "", noteUa: size.noteUa ?? "", noteEn: size.noteEn ?? "", displayPosition: size.displayPosition?.toString() ?? "" })),
   }));
   const update = (key: string, field: keyof Draft, value: string) => setState((current) => ({ ...current, dirty: true, sizes: current.sizes.map((size) => size.key === key ? { ...size, [field]: value } : size) }));
   const inputClass = "w-full rounded-xl border border-ink/15 bg-white px-3 py-2 text-sm";
-  const payload = state.enabled ? state.sizes.map(({ id, labelUa, labelEn, price, noteUa, noteEn }) => ({ id, labelUa, labelEn, price, noteUa, noteEn })) : [];
+  const payload = state.enabled ? state.sizes.map(({ id, labelUa, labelEn, price, noteUa, noteEn, displayPosition }) =>
+    ({ id, labelUa, labelEn, price, noteUa, noteEn, displayPosition: displayPosition === "" ? null : Number(displayPosition) })) : [];
 
   return <fieldset data-field-name="variants" tabIndex={-1} className="min-w-0 space-y-4 rounded-2xl border border-ink/10 p-4">
     <legend className="px-2 font-semibold">{text.title}</legend>
@@ -45,6 +46,11 @@ export function SizeEditor({ defaults = [], legacySizes = [] }: { defaults?: Siz
           <input aria-label={`${label} ${index + 1}`} type={field === "price" ? "number" : "text"} min={field === "price" ? "0.01" : undefined} max={field === "price" ? "99999999.99" : undefined} step={field === "price" ? "0.01" : undefined}
             required={field === "labelUa" || field === "price"} maxLength={field.startsWith("note") ? 500 : 100} value={size[field]} onChange={(event) => update(size.key, field, event.target.value)} className={inputClass} />
         </label>)}
+        <label className="block text-sm">
+          <span className="mb-1 block">{t.variantConfig.customSizeOrder}</span>
+          <input type="number" min="0" max="1000000" step="1" value={size.displayPosition}
+            onChange={(event) => update(size.key, "displayPosition", event.target.value)} className={inputClass} />
+        </label>
       </div>
       <EditorRemoveButton persisted={Boolean(size.id)} name={size.labelUa} onConfirm={() => setState((current) => {
         const sizes = current.sizes.filter((entry) => entry.key !== size.key);

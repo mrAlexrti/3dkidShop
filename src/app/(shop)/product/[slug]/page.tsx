@@ -91,7 +91,7 @@ export default async function ProductPage({
       <ProductSelectionProvider key={product.id} images={images}>
       <div className="grid gap-10 md:grid-cols-2">
         <AnimatedSection>
-          <ProductGallery images={images} name={productName} />
+          <ProductGallery images={images} name={productName} animationUrl={product.hoverGifUrl} />
         </AnimatedSection>
 
         <AnimatedSection delay={0.1}>

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { hasConfiguredSizes, startingPrice } from "./product-variants";
+import { compareSizeOrder, hasConfiguredSizes, startingPrice } from "./product-variants";
 import { moneyMinorUnits } from "./payments/money";
 
 export const optionModes = ["LEGACY", "SIMPLE", "SIZE", "COLOR", "COLOR_SIZE"] as const;
@@ -44,24 +44,11 @@ export type ConfigurationProduct = { optionMode?: OptionMode; price: Price; isAc
   options: { id?: string; kind?: OptionKind | null; name: string; values: { id?: string; value?: string; valueEn?: string | null; price?: Price | null; note?: string | null; noteEn?: string | null; retiredAt?: unknown; displayPosition?: number | null }[] }[];
   variants?: { id: string; price: Price; isAvailable: boolean; retiredAt?: unknown; filamentGroups?: { id: string }[]; selections: { optionId: string; valueId: string }[] }[];
 };
-const standardSizes = [
-  ["xxs"], ["xs", "extra small", "дуже малий", "дуже маленький"],
-  ["s", "small", "малий", "маленький", "мала", "маленька", "мале", "маленьке"],
-  ["m", "medium", "середній", "середня", "середнє"],
-  ["l", "large", "великий", "велика", "велике"],
-  ["xl", "extra large", "дуже великий"], ["xxl", "2xl"], ["xxxl", "3xl"],
-];
-function sizeRank(labelUa: string, labelEn: string | null) {
-  const labels = [labelUa, labelEn].map((label) => label?.normalize("NFKC").trim().toLowerCase());
-  const rank = standardSizes.findIndex((aliases) => aliases.some((alias) => labels.includes(alias)));
-  return rank < 0 ? standardSizes.length : rank;
-}
-
 function compareValues(a: OptionValue, b: OptionValue) {
   if (a.kind !== b.kind) return a.kind === "COLOR" ? -1 : 1;
+  if (a.kind === "SIZE") return compareSizeOrder(a, b);
   const position = (a.displayPosition ?? 2147483647) - (b.displayPosition ?? 2147483647);
-  const natural = a.kind === "SIZE" ? sizeRank(a.labelUa, a.labelEn) - sizeRank(b.labelUa, b.labelEn) : 0;
-  return position || natural || a.id.localeCompare(b.id, "en");
+  return position || a.id.localeCompare(b.id, "en");
 }
 
 export function productConfiguration(product: ConfigurationProduct): ProductConfiguration {

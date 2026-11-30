@@ -5,7 +5,7 @@ This checklist is for the authorized store operator. The QA baseline is `e79a689
 ## Prerequisites and sequence
 
 1. Review and approve the reconciliation candidate separately before any release. Before booking live operations, confirm its exact deployed SHA, the provider evidence needed below, and the approved payment, receipt, return, fee, confirmation and fulfillment procedures. Confirm commercial hosting eligibility and merchant permissions before commercial use. [Reconciliation report](final-qa-fix-01.md)
-2. Complete M01 on a physical phone and M02 with an operator-controlled fresh Google account. Keep the account and consent record for the online test if convenient. No test order is needed for either.
+2. Reuse the operator-reported M01.1 mobile UX and M02 fresh Google evidence. After deploying the approved UX candidate, spot-check size order and inline/fullscreen GIF behavior on the same phone. Repeat directory search only if validating a specific missing destination or a broad-query continuation.
 3. Complete M03 with one authorized low-value online order. Use one unit of an existing active, fulfillable variant and an operator-controlled mailbox. Use a different short QA comment from M05. Hold fulfillment for M04 under the approved test plan.
 4. M04 follows capture. Confirm actual settlement first if the merchant procedure permits it, then refund the same order and wait for acknowledgment and buyer credit. Keep settlement and refund evidence separate. M05 may run concurrently while the bank confirms M04.
 5. Complete M05 with one approved guest COD order and one shipment to a consenting controlled recipient. Complete M06 once the parcel is accepted, picked up and remitted. Include the no-email path in this order only after the durable guest confirmation and fiscal receipt arrangements are approved.
@@ -15,18 +15,22 @@ Default budget is **two real orders**, one online and one COD. No third order is
 
 For evidence, record the QA case, date/time and timezone, deployed SHA, language, browser/device, redacted or locally mapped references, status and observations. Evidence retained privately may include the operator's own order and provider records. Remove names, addresses, phones, mailbox addresses, credentials, payment details, signed status URLs and message/cabinet links from shared artifacts.
 
-## M01 · Physical phone and Nova Poshta pagination
+## M01 · Physical phone and Nova Poshta search
+
+Mobile UX was reported PASS 24/24. Branch and locker search by address and number and selection passed. The operator did not see continuation during those searches. After approving and deploying this batch, use the remaining checks below for the changed size and gallery behavior. Keep the broader scenarios as reference.
 
 **Purpose and prerequisites.** Verify real touch and scrolling behavior, label readability and the remaining BUG-04 Production pagination scenario. Use a physical smartphone with a current browser and a fresh guest session. Use real cities and carrier listing data, with no customer information or order submission.
 
 1. Open the homepage and switch between Ukrainian and English using the header language control. Open **Каталог / Catalog**, a product with animation, and one without. Confirm stable layout, gallery swipe and arrows, and no navigation when touching the favorite target. A signed-out favorite prompt is sufficient here. On the animated card, verify a static poster before Play, visible playback, Pause returning to the poster, and successful replay.
 2. Open an available product, select a valid variant, add one unit to the guest cart, and open checkout. Read the 2–4 business-day panel and open the delivery and privacy links. Go back and confirm the variant and checkout selections remain. Inspect the four customer footer destinations and configured social links. Check touch and text readability, including the known footer contrast limitation.
-3. In checkout, select Nova Poshta branch delivery. Pick a live city with enough results to show **Показати більше / Show more**. Record the first-page count, load the next page, select a newly loaded branch and confirm that the displayed street/number is the one chosen. Repeat for parcel lockers in a city with adequate results. Change city and delivery type, confirm a prior selection is cleared, and choose a fresh result. Include at least one street fragment and one point-number search. If an input returns only one page, choose a larger result set.
+3. If following up on a missing destination, search the selected city and delivery type using the exact point number or a distinctive street fragment. With a broad query and **Показати більше / Show more** available, load the next results and match the chosen row to the expected address or number. Keep the city and query in the QA record if a known eligible point stays undiscoverable. A successful refined search does not require a continuation control.
 4. Stop before submitting the order. Clear the guest cart or close the isolated session. No admin changes, cabinet access, financial operation or shipment is required.
 
-**PASS:** Both destination types paginate and a later-page row is selectable, changing city/type clears the prior row, policy navigation retains the draft, touch targets and playback behave as expected, and no purchase was submitted. **FAIL:** Any later-page results stop prematurely, a stale/wrong location remains selected, a core touch task is blocked, or opening policy links loses the draft. Retain redacted video or screenshots of first and later pages, the final selection and site locale.
+**Remaining visual acceptance.** Check a product with Small and Large, and one with all three standard sizes. The available size labels should be in ascending order while price, availability and color-specific images still follow the selected variant. Open the last gallery item on an animated product. It should start when selected and in fullscreen, stop on demand and stop when closing or leaving the item. With reduced motion it should wait for Play. Check an ordinary photo still zooms. **Directory failure:** A known supported point cannot be found by refining the search or using available continuation, or a stale location remains selected. Retain the city, query, expected point and locale without submitting checkout.
 
 ## M02 · Fresh Google OAuth and public branding
+
+Operator-reported PASS 6/6, including correct branding, no testing/unverified warning, account entry, logout and repeat entry into the same account. Repeat only if a change affects public access or the distinct account-linking scenario still needs confirmation.
 
 **Purpose and prerequisites.** Verify live publication with an operator-controlled Google account never listed as a test user or previously linked to this store. External/Production and branding verification are operator-reported. Use a fresh browser profile. Keep the existing scopes and credentials.
 
@@ -37,6 +41,8 @@ For evidence, record the QA case, date/time and timezone, deployed SHA, language
 **PASS:** Fresh eligible account obtains access with correct identity, published branding and scopes, and returns consistently to the same account. If deliberate linking is still in scope, it must preserve the intended account and avoid any unintended merge. **FAIL:** Access is limited to test users, branding remains unpublished or wrong, an unexpected scope appears, or sign-in links the wrong account. Capture redacted branding and completion evidence only.
 
 ## M03 · Online payment, customer email and paid Telegram
+
+M03.1 preparation was operator-reported PASS 8/8. Start the live acceptance at the authorized submission for the controlled order. Earlier real payment and settlement were reported as historical evidence. The current controlled payment, messages, refund and settlement still need their own record.
 
 **Purpose and prerequisites.** Exercise actual Monobank capture, the accepted online order and customer/administrator messages. An authorized store operator and consenting payer use one controlled signed-in account, its controlled email mailbox, a valid pickup point, one available low-value item and the approved receipt practice.
 

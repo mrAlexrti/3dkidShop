@@ -168,7 +168,7 @@ try {
       } else if (ux07 && url.startsWith(mockBlobOrigin + "/") && method === "GET" && blobPath.test(new URL(url).pathname.slice(1))) {
         finishRequest("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders: [{ name: "content-type", value: "image/webp" }],
           body: readFileSync(join(directory, basename(new URL(url).pathname))).toString("base64") });
-      } else if (qaCase === "UX-17-18" && /^https:\/\/preview\.example\.test\/[ab]\.gif$/.test(url)) {
+      } else if (["UX-17-18", "FINAL-GALLERY"].includes(qaCase) && /^https:\/\/preview\.example\.test\/[ab]\.gif$/.test(url)) {
         // Two one-pixel frames with different colors, looped, served entirely by the local driver.
         const gif = Buffer.from("47494638396101000100800000000000ffffff21ff0b4e45545343415045322e30030100000021f904000a0000002c000000000100010000020244010021f904000a0000002c00000000010001000002024c01003b", "hex");
         finishRequest("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders: [

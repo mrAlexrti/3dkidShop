@@ -13,7 +13,7 @@ export function initialConfigurationDraft(config?: ProductConfiguration, legacyS
     values: config.values.map((v) => ({ key: v.id, id: v.id, kind: v.kind, labelUa: v.labelUa, labelEn: v.labelEn ?? "", noteUa: v.noteUa ?? "", noteEn: v.noteEn ?? "", retired: v.retired, displayPosition: v.displayPosition ?? undefined })),
     combinations: config.combinations.map((v) => ({ id: v.id, draftKey: v.id, color: v.values.COLOR, size: v.values.SIZE, price: v.price, isAvailable: v.isAvailable, retired: v.retired })) };
   return { mode: legacySizes.length ? "SIZE" : "SIMPLE",
-    values: legacySizes.map((v) => ({ key: v.id, id: v.id, kind: "SIZE", labelUa: v.labelUa, labelEn: v.labelEn ?? "", noteUa: v.noteUa ?? "", noteEn: v.noteEn ?? "", retired: false })),
+    values: legacySizes.map((v) => ({ key: v.id, id: v.id, kind: "SIZE", labelUa: v.labelUa, labelEn: v.labelEn ?? "", noteUa: v.noteUa ?? "", noteEn: v.noteEn ?? "", retired: false, displayPosition: v.displayPosition ?? undefined })),
     combinations: legacySizes.map((v) => ({ draftKey: v.id, size: v.id, price: String(v.price), isAvailable: false, retired: false })) };
 }
 

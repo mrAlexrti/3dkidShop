@@ -32,6 +32,17 @@ globalThis.fetch = async (url, init) => {
   }
   assert.equal(calledMethod, "getWarehouses");
   assert.equal(params.CityRef, city);
+  if (mode === "large search") {
+    assert.equal(params.Limit, 50);
+    const type = params.TypeOfWarehouseRef || NP_POSTAL_BRANCH_TYPE;
+    const offset = type === NP_LOCKER_TYPE ? 1_000 : 0;
+    const exact = String(offset + 51);
+    if (params.FindByString === exact) return Response.json({ success: true, data: [row(Number(exact), type)] });
+    assert.equal(params.FindByString, "Василя Стуса");
+    const rows = params.Page === 1 ? Array.from({ length: 50 }, (_, i) => row(offset + i + 1, type)) :
+      params.Page === 2 ? [row(offset + 50, type), row(offset + 51, type)] : [];
+    return Response.json({ success: true, data: rows });
+  }
   assert.equal(params.FindByString, "Василя Стуса");
   if (params.TypeOfWarehouseRef) assert.equal(params.TypeOfWarehouseRef, NP_LOCKER_TYPE);
   const rows = params.Page === 1 ? [row(1, NP_WAREHOUSE_TYPE), { ...row(2, NP_LOCKER_TYPE), CityRef: other }] :
@@ -82,6 +93,22 @@ async function verify() {
   assert.equal((await post("getWarehouses", { CityRef: "manual" })).status, 400);
   assert.notEqual(translations.ua.checkout.lookup.noLockers, translations.en.checkout.lookup.noLockers);
   assert.notEqual(translations.ua.statuses.waybill.review, translations.en.statuses.waybill.review);
+  mode = "large search";
+  for (const [delivery, type, target] of [["np_warehouse", undefined, "51"], ["np_parcel_locker", NP_LOCKER_TYPE, "1051"]] as const) {
+    const base = { CityRef: city, TypeOfWarehouseRef: type, Limit: 50 };
+    const [page1, page2, page3, exact] = await Promise.all([
+      ...[1, 2, 3].map(Page => post("getWarehouses", { ...base, FindByString: "Василя Стуса", Page }).then(response => response.json())),
+      post("getWarehouses", { ...base, FindByString: target }).then(response => response.json()),
+    ]);
+    assert.equal(page1.data.length, 50);
+    assert.equal(page1.hasMore, true);
+    assert.equal(page1.data.some((item: { Number: string }) => item.Number === target), false);
+    assert.equal(page3.hasMore, false);
+    assert.notEqual(page1.pageKey, page2.pageKey);
+    const point = filterWarehousesByDelivery(page2.data, delivery).find(item => item.Number === target)!;
+    assert.equal(exact.data[0].Ref, point.Ref);
+    assert.equal(validWarehouseSelection(city, point.Ref, delivery, warehouseLabel(point), point.selection), true);
+  }
   await verifyStaleLookup();
   console.log("PASS BUG-04 directory, pagination, type, city, active status, proof, malformed results, timeout and localization. Synthetic transport only.");
 }
@@ -106,9 +133,16 @@ async function verifyStaleLookup() {
   };
   const { useWarehouses } = sourceModule<typeof import("../src/components/checkout/use-np-lookups")>(
     "src/components/checkout/use-np-lookups.ts", { react });
-  const render = () => { cursor = 0; return useWarehouses(); };
-  const requests: { signal?: AbortSignal | null; deliver: (value: Response) => void }[] = [];
-  globalThis.fetch = (_url, init) => new Promise(resolve => requests.push({ signal: init?.signal, deliver: resolve }));
+  const render = () => {
+    cursor = 0;
+    // This source fixture supplies a deterministic React hook shim.
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    return useWarehouses();
+  };
+  const requests: { signal?: AbortSignal | null; page: number; deliver: (value: Response) => void }[] = [];
+  globalThis.fetch = (_url, init) => new Promise(resolve => requests.push({
+    signal: init?.signal, page: JSON.parse(String(init?.body)).methodProperties.Page, deliver: resolve,
+  }));
   const response = (i: number, type: string) => Response.json({ success: true, data: [row(i, type)] });
   const wait = () => new Promise(resolve => setTimeout(resolve, 400));
   render().search(city, "earlier", "np_warehouse");
@@ -125,6 +159,23 @@ async function verifyStaleLookup() {
   requests[0].deliver(response(8, NP_WAREHOUSE_TYPE));
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(render().warehouses.map(item => item.Ref), [ref(9)]);
+  for (const [delivery, type] of [["np_warehouse", NP_POSTAL_BRANCH_TYPE], ["np_parcel_locker", NP_LOCKER_TYPE]] as const) {
+    render().search(city, "Василя Стуса", delivery);
+    await wait();
+    const first = requests.at(-1)!;
+    assert.equal(first.page, 1);
+    first.deliver(Response.json({ success: true, data: Array.from({ length: 50 }, (_, i) => row(i + 1, type)), hasMore: true, pageKey: "first" }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(render().warehouses.length, 50);
+    assert.equal(render().hasMore, true);
+    render().more();
+    const next = requests.at(-1)!;
+    assert.equal(next.page, 2);
+    next.deliver(Response.json({ success: true, data: [row(50, type), row(51, type)], hasMore: true, pageKey: "second" }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(render().warehouses.length, 51);
+    assert.equal(render().warehouses.at(-1)?.Ref, ref(51));
+  }
   render().clear();
 }
 

@@ -9,26 +9,46 @@ export const sizeInputSchema = z.array(z.object({
   price: z.coerce.number().finite().positive().max(99999999.99).refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 0.000001),
   noteUa: z.string().trim().max(500).optional().default(""),
   noteEn: z.string().trim().max(500).optional().default(""),
+  displayPosition: z.number().int().min(0).max(1000000).nullable().optional(),
 })).max(40).superRefine((sizes, ctx) => {
   const labels = sizes.map((size) => size.labelUa.toLocaleLowerCase());
   const ids = sizes.flatMap((size) => size.id ? [size.id] : []);
   if (new Set(labels).size !== labels.length || new Set(ids).size !== ids.length) ctx.addIssue({ code: "custom", message: "Duplicate sizes" });
 });
 export type SizeInput = z.infer<typeof sizeInputSchema>[number];
-export type SizeVariant = { id: string; labelUa: string; labelEn: string | null; price: number | null; noteUa: string | null; noteEn: string | null };
+export type SizeVariant = { id: string; labelUa: string; labelEn: string | null; price: number | null; noteUa: string | null; noteEn: string | null; displayPosition?: number | null };
 type PriceValue = { price?: number | string | { toString(): string } | null };
 type PriceGroup = { name: string; values: PriceValue[] };
-type OptionData = { name: string; values: (PriceValue & { id: string; value: string; valueEn?: string | null; priceModifier?: number | string | { toString(): string }; note?: string | null; noteEn?: string | null })[] };
+type OptionData = { name: string; values: (PriceValue & { id: string; value: string; valueEn?: string | null; priceModifier?: number | string | { toString(): string }; note?: string | null; noteEn?: string | null; displayPosition?: number | null })[] };
 export type LegacySize = { id: string; labelUa: string; modifier: string };
 
 const isSizeGroup = (name: string) => ["Розмір", "Size"].includes(name);
 const hasExplicitPrice = (value: PriceValue) => value.price != null && Number.isFinite(Number(value.price)) && Number(value.price) > 0;
 
+const standardSizes = [
+  ["xxs"], ["xs", "extra small", "дуже малий", "дуже маленький"],
+  ["s", "small", "малий", "маленький", "мала", "маленька", "мале", "маленьке"],
+  ["m", "medium", "середній", "середня", "середнє"],
+  ["l", "large", "великий", "велика", "велике"],
+  ["xl", "extra large", "дуже великий"], ["xxl", "2xl"], ["xxxl", "3xl"],
+];
+type OrderableSize = Pick<SizeVariant, "labelUa" | "labelEn" | "displayPosition">;
+function sizeRank(size: OrderableSize) {
+  const labels = [size.labelUa, size.labelEn].map(label => label?.normalize("NFKC").trim().toLowerCase());
+  const rank = standardSizes.findIndex(aliases => aliases.some(alias => labels.includes(alias)));
+  return rank < 0 ? standardSizes.length : rank;
+}
+
+export function compareSizeOrder(a: OrderableSize, b: OrderableSize) {
+  return sizeRank(a) - sizeRank(b) ||
+    (a.displayPosition ?? Number.MAX_SAFE_INTEGER) - (b.displayPosition ?? Number.MAX_SAFE_INTEGER);
+}
+
 export function getSizeVariants(options: OptionData[]): SizeVariant[] {
   return options.filter((option) => isSizeGroup(option.name)).flatMap((option) => option.values.filter(hasExplicitPrice).map((value) => {
     const price = value.price == null ? null : Number(value.price);
-    return { id: value.id, labelUa: value.value, labelEn: value.valueEn ?? null, price: price !== null && Number.isFinite(price) && price > 0 ? price : null, noteUa: value.note ?? null, noteEn: value.noteEn ?? null };
-  }));
+    return { id: value.id, labelUa: value.value, labelEn: value.valueEn ?? null, price: price !== null && Number.isFinite(price) && price > 0 ? price : null, noteUa: value.note ?? null, noteEn: value.noteEn ?? null, displayPosition: value.displayPosition ?? null };
+  })).sort(compareSizeOrder);
 }
 
 export function getLegacySizes(options: OptionData[]): LegacySize[] {
