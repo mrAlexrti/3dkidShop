@@ -59,15 +59,20 @@ export function ProductCard({ id, slug, name, nameEn, price, oldPrice, image, im
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const [index, setIndex] = useState(0); const [browsing, setBrowsing] = useState(false);
   const visual = useRef<HTMLDivElement>(null);
-  const [paused, setPaused] = useState(false);
+  const [requestedAnimation, setRequestedAnimation] = useState<string | null>(null);
   const touch = useRef<{ x: number; y: number } | null>(null); const suppressClickUntil = useRef(0);
   const photos = images?.length ? images.slice(0, MAX_PRODUCT_IMAGES) : [{ id: "main", url: image }];
   const active = index % photos.length; const text = t.product.gallery;
-  function changePhoto(direction: number) { setIndex((current) => (current + direction + photos.length) % photos.length); setBrowsing(true); }
+  function changePhoto(direction: number) {
+    setIndex((current) => (current + direction + photos.length) % photos.length);
+    setBrowsing(true);
+    setRequestedAnimation(null);
+  }
   const parsedGif = httpMediaUrl.safeParse(hoverGifUrl);
   const gifUrl = parsedGif.success ? parsedGif.data : null;
   const mobileAnimation = useMobileCardAnimation(visual, Boolean(gifUrl && failedUrl !== gifUrl));
-  const showGif = active === 0 && ((animationAllowed && !browsing && (pointed || focused)) || (mobileAnimation && !paused)) && gifUrl && failedUrl !== gifUrl;
+  const playing = gifUrl !== null && requestedAnimation === gifUrl;
+  const showGif = active === 0 && ((animationAllowed && !browsing && (pointed || focused)) || (mobileAnimation && playing)) && gifUrl && failedUrl !== gifUrl;
   const interaction = {
     onPointerEnter: (event: React.PointerEvent<HTMLElement>) => setPointed(event.pointerType === "mouse"),
     onPointerLeave: () => { setPointed(false); setBrowsing(false); },
@@ -122,11 +127,11 @@ export function ProductCard({ id, slug, name, nameEn, price, oldPrice, image, im
         {animatedOverlay}
         {isNew && <span className="absolute left-2 top-2 rounded-full bg-pink-700 px-3 py-1 text-xs font-semibold text-white">{t.common.new}</span>}
       </Link>
-      <FavoriteButton productId={id} productName={localizedName} className="absolute right-1 top-1 z-10" />
+      <FavoriteButton productId={id} productName={localizedName} className="sf-card-favorite absolute right-1 top-1 z-10" />
       {mobileAnimation && active === 0 && gifUrl !== failedUrl && <button
         type="button" className="absolute bottom-1 right-1 z-10 grid h-11 w-11 place-items-center rounded-full focus-visible:outline focus-visible:outline-pink-700"
-        aria-label={`${paused ? text.playAnimation : text.pauseAnimation}: ${localizedName}`} onClick={() => setPaused((value) => !value)}>
-        <span className={controlFace}>{paused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}</span>
+        aria-label={`${playing ? text.pauseAnimation : text.playAnimation}: ${localizedName}`} onClick={() => setRequestedAnimation(playing ? null : gifUrl)}>
+        <span className={controlFace}>{playing ? <Pause size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}</span>
       </button>}
       {photos.length > 1 && <>
         <button type="button" className={`${arrowTarget} left-0`} aria-label={`${text.previous}: ${localizedName}`}

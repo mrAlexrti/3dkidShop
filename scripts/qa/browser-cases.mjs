@@ -566,6 +566,147 @@ export async function runCase(id, browser) {
     return pass("In UA and EN, date field constraints show the app locale, focus and clear in place. The server still reports an invalid date range.");
   }
 
+  if (id === "UX-17-18") {
+    const suite = "prelaunch-ux17-ux18";
+    const first = '.sf-product-card:has(h3 a[href="/product/qa-cat"]) .sf-product-visual';
+    const second = '.sf-product-card:has(h3 a[href="/product/qa-colors"]) .sf-product-visual';
+    const still = '.sf-product-card:has(h3 a[href="/product/qa-still"]) .sf-product-visual';
+    const favorite = first + " button[aria-pressed]";
+    const media = (card) => card + " button:has(.lucide-play, .lucide-pause)";
+    const overlay = (card) => card + ' img[aria-hidden="true"]';
+    const animate = (letter) => `https://preview.example.test/${letter}.gif`;
+    const requests = () => evaluate("performance.getEntriesByType('resource').filter(r => r.name.startsWith('https://preview.example.test/')).map(r => r.name)");
+    const loaded = (card) => until(() => evaluate(`(() => {
+      const image = document.querySelector(${JSON.stringify(overlay(card))});
+      return image?.complete && image.naturalWidth > 0 && image.classList.contains('opacity-100');
+    })()`), "decoded GIF overlay");
+    const center = (selector) => evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      el.scrollIntoView({ block: "center", behavior: "instant" });
+      const box = el.getBoundingClientRect();
+      return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+    })()`);
+    const tap = async (selector) => {
+      const point = await evaluate(`(async () => {
+        const button = document.querySelector(${JSON.stringify(selector)});
+        button.scrollIntoView({ block: "center", behavior: "instant" });
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const box = button.getBoundingClientRect();
+        const x = Math.round(box.x + box.width / 2), y = Math.round(box.y + box.height / 2);
+        return button.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+      })()`);
+      assert.ok(point, `The touch target is visible and unobstructed: ${selector}`);
+      await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+      await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    };
+    const geometry = () => evaluate(`(() => {
+      const button = document.querySelector(${JSON.stringify(favorite)});
+      const target = button.getBoundingClientRect();
+      const face = getComputedStyle(button, "::before");
+      const heart = button.querySelector("svg").getBoundingClientRect();
+      const overlap = [...button.parentElement.querySelectorAll("button")].some(other => {
+        if (other === button) return false;
+        const box = other.getBoundingClientRect();
+        return target.left < box.right && target.right > box.left && target.top < box.bottom && target.bottom > box.top;
+      });
+      return [target.width, target.height, face.content === "none" ? target.width : parseFloat(face.width), heart.width, overlap];
+    })()`);
+    await db.product.update({ where: { id: "qa_product" }, data: { hoverGifUrl: animate("a") } });
+    await db.product.update({ where: { id: "qa_native" }, data: { hoverGifUrl: animate("b") } });
+    await db.product.create({ data: { id: "qa_still", name: "Static QA", slug: "qa-still", description: "Synthetic",
+      categoryId: "qa_category", price: 90, isActive: true } });
+    await db.productImage.update({ where: { id: "qa_photo" }, data: { alt: "Fixture poster" } });
+    await db.productImage.create({ data: { productId: "qa_product", url: "/images/placeholder.svg", alt: "Fixture second photo", order: 1 } });
+    await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    for (const [width, locale] of [[360, "ua"], [390, "en"], [430, "ua"]]) {
+      const play = locale === "ua" ? "Відтворити анімацію" : "Play animation";
+      const pause = locale === "ua" ? "Зупинити анімацію" : "Stop animation";
+      await localized(width, locale);
+      await go("/catalog");
+      await center(first + " > a");
+      await waitFor(media(first) + ":has(.lucide-play)");
+      assert.deepEqual(await geometry(), [44, 44, 34, 19, false]);
+      assert.equal(await read(first + " > a > img", "alt"), "Fixture poster");
+      assert.equal(await read(media(still), "type"), undefined);
+      assert.deepEqual(await requests(), []);
+      assert.ok((await read(media(first), "ariaLabel")).startsWith(play));
+      await browser.capture(suite, `mobile-${locale}-${width}`, first);
+
+      await tap(media(first));
+      await loaded(first);
+      assert.deepEqual(await requests(), [animate("a")]);
+      assert.ok((await read(media(first), "ariaLabel")).startsWith(pause));
+      assert.equal(await read(overlay(second), "src"), undefined);
+      await tap(media(first));
+      await waitFor(media(first) + ":has(.lucide-play)");
+      assert.equal(await read(overlay(first), "src"), undefined);
+      await tap(media(first));
+      await loaded(first);
+
+      await waitFor(favorite + ":not(:disabled)");
+      await tap(favorite);
+      await waitFor(favorite + '[aria-pressed="true"]');
+      assert.equal(await evaluate("location.pathname"), "/catalog");
+      await tap(favorite);
+      await waitFor(favorite + '[aria-pressed="false"]');
+
+      await tap(first + " button:has(.lucide-chevron-right)");
+      await until(async () => await read(first + " > a > img", "alt") === "Fixture second photo", "gallery arrow");
+      assert.equal(await read(overlay(first), "src"), undefined);
+      const { x, y } = await center(first + " > a");
+      // Swipe across the image just above the gallery arrows' 44 px hit area.
+      await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x - 32, y: y - 30 }] });
+      await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + 32, y: y - 30 }] });
+      await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await until(async () => await read(first + " > a > img", "alt") === "Fixture poster", "gallery swipe back to poster");
+      await waitFor(media(first) + ":has(.lucide-play)");
+      assert.equal(await evaluate("location.pathname"), "/catalog");
+
+      await center(second + " > a");
+      await waitFor(media(second) + ":has(.lucide-play)");
+      assert.ok(!(await requests()).includes(animate("b")));
+      await click(media(second));
+      await loaded(second);
+      assert.ok((await requests()).includes(animate("b")));
+      await click(media(second));
+      await waitFor(media(second) + ":has(.lucide-play)");
+      await click(first + " > a");
+      await path("/product/qa-cat");
+    }
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    await go("/catalog");
+    assert.equal(await read(media(first), "type"), undefined);
+    assert.deepEqual(await requests(), []);
+    await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await localized(1280, "en");
+    await go("/catalog");
+    const hover = await center(first + " > a");
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...hover });
+    assert.deepEqual(await geometry(), [44, 44, 44, 20, false]);
+    assert.equal(await read(overlay(first), "src"), undefined);
+    await send("Emulation.setEmulatedMedia", { features: [] });
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
+    await browser.capture(suite, "desktop-en-1280", first);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...hover });
+    await loaded(first);
+    assert.equal(await read(media(first), "type"), undefined);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
+    await until(async () => await read(overlay(first), "src") === undefined, "desktop mouse leave");
+    const customer = await auth("mobile-favorite");
+    await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    await localized(390, "en");
+    await go("/catalog");
+    await center(first + " > a");
+    await waitFor(favorite + ":not(:disabled)");
+    await tap(favorite);
+    await waitFor(favorite + '[aria-pressed="true"]');
+    assert.equal(await db.customerFavorite.count({ where: { userId: customer.id, productId: "qa_product" } }), 1);
+    await tap(favorite);
+    await waitFor(favorite + '[aria-pressed="false"]');
+    assert.equal(await db.customerFavorite.count({ where: { userId: customer.id, productId: "qa_product" } }), 0);
+    return pass("Verified 360/390/430 touch and 1280 desktop geometry, guest and account favorites, localized GIF controls, resource timing, galleries, navigation, desktop hover and reduced motion.");
+  }
+
   if (id === "UX-15-16") {
     const productId = "qa_product";
     const productPath = "/product/qa-cat";
@@ -575,7 +716,9 @@ export async function runCase(id, browser) {
     const designer = "<Fixture & Studio>";
     const key = "3dkid:designer";
     const existing = await db.productAttribute.create({ data: { productId, key: "Fixture characteristic", value: "Keep this" } });
-    await db.product.update({ where: { id: productId }, data: { descriptionEn: "Synthetic fixture" } });
+    await db.product.update({ where: { id: productId }, data: {
+      descriptionEn: "Synthetic fixture", materials: "Тестовий матеріал", materialsEn: "Fixture material",
+    } });
     await db.productImage.update({ where: { id: "qa_photo" }, data: { url: origin + "/images/placeholder.svg" } });
     const initialOrders = await db.order.count();
 
@@ -596,31 +739,60 @@ export async function runCase(id, browser) {
     const saved = await db.productAttribute.findMany({ where: { productId, key }, select: { value: true } });
     assert.deepEqual(saved, [{ value: designer }]);
 
-    for (const [locale, width, period, transit, attribution] of [
-      ["en", 1280, "2–4 business days after order confirmation", "Carrier transit time is additional.", "Designed by "],
-      ["ua", 390, "2–4 робочі дні після підтвердження замовлення", "Час доставки перевізником додається до цього строку.", "Дизайн — "],
+    for (const [locale, width, period, transit, attribution, heading, intro, lead, emphasis, closing, info] of [
+      ["en", 1280, "2–4 business days after order confirmation", "Carrier transit time is additional.", "Design: ",
+        "Made especially for you!", "We create our toys in-house using 3D printing, making each item to order.",
+        "Production and preparation for shipping take 2–4 business days after your order is confirmed.",
+        "2–4 business days after your order is confirmed", "Thank you for supporting our small business!", "Delivery & payment"],
+      ["ua", 390, "2–4 робочі дні після підтвердження замовлення", "Час доставки перевізником додається до цього строку.", "Дизайн: ",
+        "Створюємо спеціально для вас!", "Ми виготовляємо іграшки на власному 3D-виробництві індивідуально під кожне замовлення.",
+        "Термін виготовлення та підготовки до відправлення — 2–4 робочі дні після підтвердження замовлення.",
+        "2–4 робочі дні після підтвердження замовлення", "Дякуємо, що підтримуєте наше маленьке виробництво!", "Доставка і оплата"],
     ]) {
       await localized(width, locale);
       await go(productPath);
       await textIncludes(attribution + designer, ".sf-product-designer");
-      assert.equal(await evaluate("document.querySelector('.sf-product-designer').childElementCount"), 0);
+      await waitFor('.sf-product-designer svg.lucide-palette[aria-hidden="true"]');
+      assert.equal(await read(".sf-product-designer span", "textContent"), attribution + designer);
+      assert.equal(await evaluate("document.querySelector('.sf-product-designer').previousElementSibling.matches('[data-materials]')"), true);
+      assert.equal(await evaluate("document.querySelector('.sf-product-designer').nextElementSibling.matches('.sf-product-options')"), true);
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.sf-product-designer')).fontSize"), "12px");
       await textIncludes(period, ".sf-product-lead-time");
       await textIncludes(transit, ".sf-product-lead-time");
       await textIncludes("Keep this", ".sf-characteristics");
       assert.equal(await evaluate("document.querySelector('.sf-product-lead-time').previousElementSibling.classList.contains('sf-product-options')"), true);
       assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+      await evaluate("document.querySelector('.sf-product-designer').scrollIntoView({ block: 'center', behavior: 'instant' })");
+      await until(() => evaluate("getComputedStyle(document.querySelector('.sf-product-designer').parentElement).opacity === '1'"), "settled product animation");
+      await browser.capture("prelaunch-final-readiness", `designer-${locale}-${width}`, ".sf-product-designer");
+      await textIncludes(info, 'footer a[href="/delivery-payment"]');
+      assert.deepEqual(await evaluate(`[...document.querySelector('footer nav:has(a[href="/delivery-payment"])').querySelectorAll('a')]
+        .map(a => a.getAttribute('href'))`), ["/account", "/about", "/delivery-payment"]);
       await go("/delivery-payment");
+      await textIncludes(info, "main h1");
       await textIncludes(period, "section[aria-labelledby=manufacturing-heading]");
       await textIncludes(transit, "section[aria-labelledby=manufacturing-heading]");
+      assert.equal(await evaluate("document.querySelector('#order-heading').parentElement.querySelectorAll('p').length"), 1);
+      assert.equal(await read("#return-details-heading", "textContent"), undefined);
+      assert.equal((await request("/privacy", "locale=" + locale)).status, 404);
       assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
 
       if (locale === "en") await addFixtureProduct();
       await go("/checkout");
       const panel = "section[aria-labelledby=checkout-lead-time-heading]";
-      await textIncludes(period, panel);
-      await textIncludes(transit, panel);
+      for (const copy of [heading, intro, lead, transit, closing]) await textIncludes(copy, panel);
+      assert.equal(await read(panel + " strong", "textContent"), emphasis);
+      assert.equal(await evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(panel + " strong")})).fontWeight`), "700");
+      await waitFor(panel + ' svg.lucide-heart-handshake[aria-hidden="true"]');
+      await waitFor(panel + ' svg.lucide-clock[aria-hidden="true"]');
+      assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(panel + " > hr")}).length`), 2);
+      assert.equal(await evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(panel)})).backgroundColor`), "rgb(255, 243, 246)");
+      assert.equal(await evaluate("document.querySelectorAll('.sf-checkout-form a[href=\"/delivery-payment\"], .sf-checkout-form a[href=\"/privacy\"]').length"), 0);
       assert.equal(await evaluate("document.querySelector('#checkout-lead-time-heading').closest('section').nextElementSibling.matches('button[type=submit]')"), true);
       assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+      await fill("#customerSurname", "Fixture");
+      await fill("#customerPhone", "0501112222");
+      await browser.capture("prelaunch-final-readiness", `checkout-${locale}-${width}`, panel);
       await submit(".sf-checkout-form");
       await textIncludes(locale === "en" ? "Enter your first name" : "Введіть ім’я".replace("’", "'"), "#customerName-error");
     }
@@ -635,7 +807,55 @@ export async function runCase(id, browser) {
     assert.equal(await db.productAttribute.count({ where: { productId, key } }), 0);
     assert.equal((await db.productAttribute.findUniqueOrThrow({ where: { id: existing.id } })).value, "Keep this");
     assert.equal(await db.order.count(), initialOrders);
-    return pass("UA and EN product, checkout and delivery copy passed on mobile and desktop. Administrator attribution saved, rendered as text, validated and cleared. Checkout validation and existing characteristics were preserved.");
+
+    await go("/checkout");
+    await fill("#np-city", "Synthetic");
+    await clickLabel("Synthetic City");
+    await fill("#np-warehouse", "Branch");
+    await clickLabel("Synthetic Branch");
+    await fill("#customerName", "QA Acceptance");
+    await fill("#customerSurname", "Fixture");
+    await fill("#customerPhone", "0501112222");
+    await fill("#customerEmail", "qa-cod-outbox@example.test");
+    await fill('textarea[name="comment"]', "Fixture <tag> & *markdown*\nSecond line");
+    await submit(".sf-checkout-form");
+    await path("/checkout/success");
+    const order = await db.order.findFirstOrThrow({
+      where: { customerName: "QA Acceptance Fixture" },
+      include: { notifications: { orderBy: { channel: "asc" } } },
+    });
+    assert.equal(order.checkoutAcceptance, "ACCEPTED");
+    assert.equal(await db.order.count(), initialOrders + 1);
+    assert.deepEqual(order.notifications.map(({ channel, event, state }) => [channel, event, state]), [
+      ["email", "ORDER_CREATED", "SENT"], ["telegram", "ORDER_CREATED", "RETRY"],
+    ]);
+    assert.match(order.notifications[1].payload.telegram, /Fixture <tag> & \*markdown\*\nSecond line/);
+    assert.equal(order.notifications[1].lastErrorCode, "not_configured");
+    assert.ok(order.notifications[1].nextAttemptAt);
+    assert.equal(browser.currentMail().filter(message => message.to === "qa-cod-outbox@example.test").length, 1);
+    const telegram = order.notifications[1];
+    const recover = async () => {
+      const result = await fetch(origin + "/api/cron/payments", {
+        headers: { Authorization: "Bearer local-mock-only" }, redirect: "error",
+      });
+      assert.equal(result.status, 200);
+      return (await result.json()).notifications;
+    };
+    await db.orderNotification.update({ where: { id: telegram.id }, data: { nextAttemptAt: new Date(0) } });
+    assert.equal((await recover()).retried, 1);
+    const retry = await db.orderNotification.findUniqueOrThrow({ where: { id: telegram.id } });
+    assert.equal(retry.attemptCount, 2);
+    await db.orderNotification.update({ where: { id: telegram.id }, data: {
+      state: "SENDING", leaseUntil: new Date(0), nextAttemptAt: null,
+    } });
+    assert.equal((await recover()).unknown, 1);
+    assert.equal((await recover()).unknown, 0);
+    const review = await db.orderNotification.findUniqueOrThrow({ where: { id: telegram.id } });
+    assert.equal(review.state, "UNKNOWN");
+    assert.equal(review.attemptCount, 2);
+    assert.equal(browser.currentMail().filter(message => message.to === "qa-cod-outbox@example.test").length, 1);
+    assert.doesNotMatch(await (await request("/sitemap.xml")).text(), /\/privacy<\/loc>/);
+    return pass("UA mobile and EN desktop manufacturing panel, designer credit and existing policy surfaces passed. Synthetic COD queued both channels, sent mocked mail once and preserved literal Telegram copy. Known-unsent recovery retried and the expired ambiguous send stayed UNKNOWN.");
   }
 
   if (id === "CAT-03") {

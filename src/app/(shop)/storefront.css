@@ -191,6 +191,9 @@ body:has(.storefront) [data-sonner-toaster], body:has(.storefront) [data-sonner-
   .sf-checkout-item > span { grid-column: 2; }
 }
 @media (max-width: 680px) {
+  .sf-product-visual .sf-card-favorite { background: transparent; box-shadow: none; }
+  .sf-card-favorite::before { content: ""; grid-area: 1 / 1; width: 34px; height: 34px; border-radius: 50%; background: white; box-shadow: var(--sf-shadow); }
+  .sf-card-favorite > svg { grid-area: 1 / 1; z-index: 1; width: 19px; height: 19px; }
   .storefront { padding-top: 10px; }
   .sf-shell { width: calc(100% - 20px); }
   .sf-header { gap: 6px; padding: 8px; border-radius: 28px; flex-wrap: wrap; }

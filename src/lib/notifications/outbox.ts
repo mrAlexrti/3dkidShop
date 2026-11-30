@@ -10,7 +10,7 @@ import type { Locale } from "@/lib/i18n";
 
 type Payload = { telegram: string; keyboard?: TelegramInlineKeyboard; to?: string; subject: string; html: string; text?: string };
 
-// Called only inside the financial-acceptance transaction. No external I/O.
+// Called inside the transaction that accepts the order. No external I/O.
 // Initial PAID is part of ORDER_CREATED, never a second PAYMENT_PAID message.
 export async function enqueueAcceptanceNotifications(tx: Prisma.TransactionClient, order: OrderForNotification, locale: Locale) {
   for (const channel of ["telegram", "email"] as const) {
@@ -33,11 +33,24 @@ export async function recoverNotificationOutbox(now = new Date()) {
     where: { state: "SENDING", leaseUntil: { lte: now } },
     data: { state: "UNKNOWN", nextAttemptAt: null, lastErrorCode: "SENDER_LEASE_EXPIRED" },
   });
+  const delivery = await dispatchDueNotifications(now);
+  const unknownTotal = await prisma.orderNotification.count({ where: { state: "UNKNOWN" } });
+  const dueRemaining = await prisma.orderNotification.count({ where: { state: { in: ["PENDING", "RETRY"] }, nextAttemptAt: { lte: now } } });
+  const overdue = await prisma.orderNotification.count({ where: { state: { in: ["PENDING", "RETRY"] }, nextAttemptAt: { lte: new Date(now.getTime() - 600000) } } });
+  return { sent: delivery.sent, unknown: expired.count + delivery.unknown, retried: delivery.retried, unknownTotal, dueRemaining, overdue };
+}
+
+export async function dispatchOrderAcceptanceNotifications(orderId: string) {
+  const { emailSent } = await dispatchDueNotifications(new Date(), orderId);
+  return emailSent;
+}
+
+async function dispatchDueNotifications(now: Date, orderId?: string) {
   const due = await prisma.orderNotification.findMany({
-    where: { state: { in: ["PENDING", "RETRY"] }, nextAttemptAt: { lte: now } },
+    where: { ...(orderId ? { orderId, event: "ORDER_CREATED" } : {}), state: { in: ["PENDING", "RETRY"] }, nextAttemptAt: { lte: now } },
     orderBy: [{ nextAttemptAt: "asc" }, { createdAt: "asc" }], take: 3,
   });
-  let sent = 0; let unknown = expired.count; let retried = 0;
+  let sent = 0; let unknown = 0; let retried = 0; let emailSent = false;
   for (const row of due) {
     const dispatchId = randomUUID();
     const claimed = await prisma.orderNotification.updateMany({
@@ -77,10 +90,12 @@ export async function recoverNotificationOutbox(now = new Date()) {
       },
     });
     // A failed receipt write leaves SENDING and later UNKNOWN. Never re-send here.
-    if (saved.count === 1) { if (state === "SENT") sent++; else if (state === "RETRY") retried++; else if (state === "UNKNOWN") unknown++; }
+    if (saved.count !== 1) continue;
+    if (state === "SENT") {
+      sent++;
+      emailSent ||= row.channel === "email";
+    } else if (state === "RETRY") retried++;
+    else if (state === "UNKNOWN") unknown++;
   }
-  const unknownTotal = await prisma.orderNotification.count({ where: { state: "UNKNOWN" } });
-  const dueRemaining = await prisma.orderNotification.count({ where: { state: { in: ["PENDING", "RETRY"] }, nextAttemptAt: { lte: now } } });
-  const overdue = await prisma.orderNotification.count({ where: { state: { in: ["PENDING", "RETRY"] }, nextAttemptAt: { lte: new Date(now.getTime() - 600000) } } });
-  return { sent, unknown, retried, unknownTotal, dueRemaining, overdue };
+  return { sent, unknown, retried, emailSent };
 }

@@ -43,6 +43,7 @@ const env = { ...safeEnv, DATABASE_URL: "postgresql://unused@127.0.0.1:1/unused"
   BLOB_READ_WRITE_TOKEN: ux07 || favicon ? "vercel_blob_rw_ux07fixture_LOCAL_ONLY" : "", BATCH19_UX07: ux07 ? "1" : "",
   BATCH19_BRAND01A: favicon ? "1" : "", VERCEL_BLOB_API_URL: "", NEXT_PUBLIC_VERCEL_BLOB_API_URL: "",
   ONLINE_PAYMENT_MODE: "disabled", MONO_ACQUIRING_TOKEN: "local-mock-only", TELEGRAM_BOT_TOKEN: "", TELEGRAM_ADMIN_CHAT_ID: "", NP_API_KEY: "", AUTH_DEBUG: "0",
+  CRON_SECRET: "local-mock-only",
   AUTH_SECRET: randomBytes(32).toString("hex"), CUSTOMER_AUTH_SECRET: randomBytes(32).toString("hex"),
   RESEND_API_KEY: "local-mock", EMAIL_FROM: "QA <qa@example.test>", CUSTOMER_GOOGLE_CLIENT_ID: "local-google-id",
   CUSTOMER_GOOGLE_CLIENT_SECRET: "local-google-secret", ADMIN_USERNAME: "local-admin",
@@ -50,7 +51,7 @@ const env = { ...safeEnv, DATABASE_URL: "postgresql://unused@127.0.0.1:1/unused"
   ADMIN_PASSWORD_HASH: bcrypt.hashSync("isolated-admin-password", "$2a$10$......................"), BATCH19_MAIL_LOG: join(directory, "mail.ndjson"),
   BATCH19_QA_DIRECTORY: directory, BATCH19_QA_MARKER: marker, VERCEL: "", VERCEL_ENV: "" };
 env.PGSSLMODE = "disable";
-if (qaCases.some(id => id.startsWith("DEL-"))) env.NP_API_KEY = "ops02-mock-only";
+if (qaCases.some(id => id.startsWith("DEL-") || id === "UX-15-16")) env.NP_API_KEY = "ops02-mock-only";
 writeFileSync(env.BATCH19_MAIL_LOG, "");
 
 function run(file, args, options = {}) {
@@ -227,7 +228,8 @@ try {
       THEN RAISE EXCEPTION 'CATALOG_QA_LOCAL_ONLY'; END IF;
     END $$;
     GRANT INSERT, UPDATE, DELETE ON public."Product", public."ProductImage", public."ProductOption",
-      public."ProductOptionValue", public."ProductVariant", public."ProductVariantSelection", public."ProductAttribute" TO app_3dkid;`]);
+      public."ProductOptionValue", public."ProductVariant", public."ProductVariantSelection", public."ProductAttribute" TO app_3dkid;
+    GRANT UPDATE ON public."OrderNotification" TO app_3dkid;`]);
   }
   const runtime = `postgresql://app_3dkid@127.0.0.1:${port}/${database}?schema=public&connection_limit=6`;
   env.DATABASE_URL = runtime;

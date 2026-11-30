@@ -13,7 +13,7 @@ import { onlineCheckoutKey, rememberCheckoutResult, checkoutRetrySource } from "
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { useState, useMemo, useRef } from "react";
-import { MapPin, Loader2, Search } from "lucide-react";
+import { Clock, HeartHandshake, MapPin, Loader2, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 import { useLangStore } from "@/store/lang-store";
@@ -474,9 +474,22 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
         />
       </section>
 
-      <section aria-labelledby="checkout-lead-time-heading" className="rounded-xl border border-pink-100 bg-white/70 p-4 text-sm text-ink/80">
-        <h2 id="checkout-lead-time-heading" className="font-semibold text-ink">{t.madeToOrder.title}</h2>
-        <p className="mt-1">{t.madeToOrder.detail} {t.madeToOrder.transit}</p>
+      <section aria-labelledby="checkout-lead-time-heading" className="space-y-2.5 rounded-xl border border-pink-100 bg-pink-50 p-4 text-sm leading-relaxed text-ink/80">
+        <h2 id="checkout-lead-time-heading" className="flex items-center gap-2 font-semibold text-pink-900">
+          <HeartHandshake size={16} className="shrink-0" aria-hidden="true" />
+          {t.checkoutManufacturing.heading}
+        </h2>
+        <p>{t.checkoutManufacturing.intro}</p>
+        <hr className="border-pink-200/60" />
+        <div className="flex items-start gap-2">
+          <Clock size={16} className="mt-0.5 shrink-0 text-pink-900" aria-hidden="true" />
+          <div>
+            <p>{t.checkoutManufacturing.leadPrefix}<strong className="font-bold text-ink">{t.checkoutManufacturing.leadEmphasis}</strong>.</p>
+            <p className="mt-0.5 text-xs text-ink/70">{t.madeToOrder.transit}</p>
+          </div>
+        </div>
+        <hr className="border-pink-200/60" />
+        <p>{t.checkoutManufacturing.thanks}</p>
       </section>
       <Button type="submit" size="lg" className="w-full text-base" disabled={submitting || !ready()}>
         {submitting ? (

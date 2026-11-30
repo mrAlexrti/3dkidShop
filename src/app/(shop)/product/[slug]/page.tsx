@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { notFound, permanentRedirect } from "next/navigation";
 import { cache } from "react";
 import type { Metadata } from "next";
+import { Palette } from "lucide-react";
 import { ProductGallery } from "@/components/product/product-gallery";
 import { ProductSelectionProvider } from "@/components/product/product-selection";
 import { ProductMaterials } from "@/components/product/product-materials";
@@ -104,7 +105,12 @@ export default async function ProductPage({
 
           <ProductDescription text={productDescription} />
           <ProductMaterials product={product} locale={locale} />
-          {designer && <p className="sf-product-designer mt-2 break-words text-sm text-ink/70">{t.productDesigner.credit(designer)}</p>}
+          {designer && (
+            <p className="sf-product-designer mt-2 flex items-start gap-1.5 text-xs leading-5 text-ink/70">
+              <Palette size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 break-words">{t.productDesigner.credit(designer)}</span>
+            </p>
+          )}
 
           <ProductOptions
             productId={product.id}

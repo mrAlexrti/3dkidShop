@@ -16,7 +16,7 @@ import { prisma } from "@/lib/prisma";
 import { checkoutErrorField, checkoutFieldMessage, getCheckoutSchema, type CheckoutErrorField } from "@/lib/validations/checkout";
 import type { CartItem } from "@/types";
 import { DELIVERY_LABELS, PAYMENT_LABELS } from "@/lib/validations/checkout";
-import { notifyOrderCreated } from "@/lib/notifications/orders";
+import { dispatchOrderAcceptanceNotifications, enqueueAcceptanceNotifications } from "@/lib/notifications/outbox";
 import { getInitialOrderStatus } from "@/lib/order-status";
 import { createMonoInvoice, MONO_VALIDITY_SECONDS, MonoError, logMonoInitializationError, type HostedCheckout } from "@/lib/payments/mono";
 import { acceptPaymentInvoice } from "@/lib/payments/transitions";
@@ -367,6 +367,7 @@ export async function createOrder(
           if (onlineConfig) await tx.customerCartPurchase.create({ data: { orderId: created.id, lines: plan } });
           else await consumeCart(tx, customer.id, plan);
         }
+        if (!onlineConfig) await enqueueAcceptanceNotifications(tx, created, locale);
         return created;
       }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
       break;
@@ -409,6 +410,9 @@ export async function createOrder(
     return { success: true, orderNumber: accepted.order.number, resultUrl, emailSent: false,
       ...(!accepted.order.paidAt && accepted.order.status !== "CANCELLED" && accepted.order.paymentStatus === "PENDING" ? { payment: { provider: "mono" as const, pageUrl: invoice.pageUrl } } : {}) };
   }
-  const emailSent = await notifyOrderCreated(order, locale);
+  const emailSent = await dispatchOrderAcceptanceNotifications(order.id).catch(() => {
+    console.warn("Immediate order notification dispatch unavailable; scheduled recovery will review the outbox.");
+    return false;
+  });
   return { success: true, orderNumber, resultUrl, emailSent };
 }

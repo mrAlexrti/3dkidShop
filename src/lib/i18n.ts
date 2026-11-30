@@ -13,8 +13,15 @@ export const translations = {
       detail: "Виготовлення та підготовка до відправлення займають 2–4 робочі дні після підтвердження замовлення.",
       transit: "Час доставки перевізником додається до цього строку.",
     },
+    checkoutManufacturing: {
+      heading: "Створюємо спеціально для вас!",
+      intro: "Ми виготовляємо іграшки на власному 3D-виробництві індивідуально під кожне замовлення.",
+      leadPrefix: "Термін виготовлення та підготовки до відправлення — ",
+      leadEmphasis: "2–4 робочі дні після підтвердження замовлення",
+      thanks: "Дякуємо, що підтримуєте наше маленьке виробництво!",
+    },
     productDesigner: {
-      credit: (name: string) => "Дизайн — " + name,
+      credit: (name: string) => "Дизайн: " + name,
       field: "Автор дизайну",
       help: "Необов’язково. Ім’я відображається на сторінці товару.",
     },
@@ -537,8 +544,15 @@ export const translations = {
       detail: "Manufacturing and preparation for dispatch take 2–4 business days after order confirmation.",
       transit: "Carrier transit time is additional.",
     },
+    checkoutManufacturing: {
+      heading: "Made especially for you!",
+      intro: "We create our toys in-house using 3D printing, making each item to order.",
+      leadPrefix: "Production and preparation for shipping take ",
+      leadEmphasis: "2–4 business days after your order is confirmed",
+      thanks: "Thank you for supporting our small business!",
+    },
     productDesigner: {
-      credit: (name: string) => "Designed by " + name,
+      credit: (name: string) => "Design: " + name,
       field: "Product designer",
       help: "Optional. The name appears on the product page.",
     },
