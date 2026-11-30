@@ -717,6 +717,49 @@ export async function runCase(id, browser) {
     const returnContact = ".sf-return-contact";
     const checkoutPanel = "section[aria-labelledby=checkout-lead-time-heading]";
     const suite = "prelaunch-02-information-pages";
+    const footer = ".sf-footer";
+    const customerLinks = ".sf-footer-customers a";
+    const verifyFooterStyle = async (width, locale) => {
+      const style = await evaluate(`(() => {
+        const footer = document.querySelector("${footer}");
+        const shop = footer.closest(".storefront");
+        const [catalog, customers] = footer.querySelectorAll("nav");
+        const type = (node) => {
+          const s = getComputedStyle(node);
+          return [s.fontFamily, s.fontSize, s.fontWeight, s.letterSpacing, s.lineHeight, s.color, s.textShadow, s.webkitTextStrokeWidth];
+        };
+        const headings = [catalog.querySelector("h2"), customers.querySelector("h2"), footer.querySelector(".sf-footer-social h2")];
+        const links = [catalog.querySelector("a"), ...customers.querySelectorAll("a")];
+        const actual = [...headings, ...links].map(type);
+        const original = shop.style.getPropertyValue("--font-body");
+        shop.style.setProperty("--font-body", "monospace");
+        const inherited = [...headings, ...links].every(element => getComputedStyle(element).fontFamily === "monospace");
+        shop.style.setProperty("--font-body", original);
+        return { actual, inherited, shopFont: getComputedStyle(shop).fontFamily, background: getComputedStyle(footer).backgroundColor };
+      })()`);
+      assert.equal(style.inherited, true, "Footer follows the shared storefront font token");
+      assert.equal(style.background, "rgb(244, 148, 186)");
+      const [catalogHeading, ...headings] = style.actual.slice(0, 3);
+      headings.forEach(entry => assert.deepEqual(entry, catalogHeading));
+      const [catalogLink, ...links] = style.actual.slice(3);
+      links.forEach(entry => assert.deepEqual(entry, catalogLink));
+      style.actual.forEach(entry => {
+        assert.equal(entry[0], style.shopFont);
+        assert.deepEqual(entry.slice(5), ["rgb(255, 255, 255)", "none", "0px"]);
+      });
+      await evaluate(`document.querySelector("${footer} nav:first-of-type a:last-of-type").focus()`);
+      for (const href of routes) {
+        await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+        await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+        assert.deepEqual(await evaluate(`(() => {
+          const link = document.activeElement;
+          const s = getComputedStyle(link);
+          return [link.matches("${customerLinks}:focus-visible"), link.getAttribute("href"), s.outlineColor, s.outlineWidth];
+        })()`), [true, href, "rgb(255, 255, 255)", "3px"]);
+      }
+      await evaluate("document.activeElement.blur()");
+      await browser.capture(suite, `footer-${locale}-${width}`, footer);
+    };
     assert.equal(await db.order.count({ where: { customerName: "Draftonly" } }), 0);
 
     await go("/delivery-payment");
@@ -769,7 +812,7 @@ export async function runCase(id, browser) {
       assert.equal(await read(".sf-policy-summary-delivery a", "href"), "https://novaposhta.ua/shipping-cost/");
       await textIncludes(seller, "section[aria-labelledby=order-heading]");
       await textIncludes(locale === "ua" ? "Оформлення замовлення та умови продажу" : "Placing your order and terms of sale", "#order-heading");
-      await textIncludes(locale === "ua" ? "Перед надсиланням замовлення через сайт" : "Before submitting your order", "section[aria-labelledby=order-heading]");
+      await textIncludes(locale === "ua" ? "Перед тим як надіслати замовлення" : "Before you place your order", "section[aria-labelledby=order-heading]");
       await textIncludes("14", "section[aria-labelledby=returns-heading]");
       assert.equal(await evaluate("document.querySelectorAll('.sf-return-steps > li').length"), 4);
       await textIncludes(sample.where, "#return-details-heading");
@@ -801,6 +844,7 @@ export async function runCase(id, browser) {
         ["Instagram", "Telegram", "YouTube"]);
       await browser.capture(suite, `information-${locale}-${width}`);
       await browser.capture(suite, `returns-contact-${locale}-${width}`, returnContact);
+      await verifyFooterStyle(width, locale);
 
       const verifyMetadata = async (route, title) => {
         assert.match(await evaluate("document.title"), new RegExp(title));
@@ -813,10 +857,15 @@ export async function runCase(id, browser) {
       await go(routes[3]);
       await textIncludes(labels[3], "main h1");
       await textIncludes(seller, ".sf-policy-header");
-      await textIncludes(locale === "ua" ? "Ви можете змінити їх до надсилання замовлення через сайт." : "You can edit them before submitting.", "main article");
-      for (const provider of ["Google", "Monobank", "Resend", "Telegram", "Vercel", "Neon", "Cloudflare"]) await textIncludes(provider, "main article");
+      await textIncludes(locale === "ua" ? "їх можна змінити для цього замовлення перед надсиланням" : "you can edit them for this order before submitting", "main article");
+      await textIncludes(locale === "ua" ? "Гість може замовити без електронної пошти" : "Guests can order without email", "main article");
+      for (const provider of ["Google", "Monobank", "Resend", "Telegram", "Vercel", "Neon"]) await textIncludes(provider, "main article");
+      assert.doesNotMatch(await read("main article", "textContent"), /Cloudflare|Frankfurt|Франкфурт|Workspace|password hash|хеш/);
+      assert.equal(await evaluate("document.querySelectorAll('main article section h2').length"), 7);
+      await waitFor('main a[href*="ombudsman.gov.ua"]');
       assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
       await verifyMetadata(routes[3], labels[3]);
+      await browser.capture(suite, `privacy-${locale}-${width}`);
       await go(routes[1]);
       await textIncludes(aboutCopy, "main h1");
       await go(routes[0], "/account/sign-in");
@@ -864,6 +913,7 @@ export async function runCase(id, browser) {
       assert.deepEqual(await evaluate(`[...document.querySelectorAll(".sf-policy-contact-links a")].map(a => a.href)`),
         [instagram, telegram, youtube]);
       assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+      await verifyFooterStyle(width, locale);
       await browser.capture(suite, `returns-contact-${locale}-${width}`, returnContact);
     }
     const sitemap = await (await request("/sitemap.xml")).text();

@@ -147,13 +147,6 @@ body:has(.storefront) [data-sonner-toaster], body:has(.storefront) [data-sonner-
 .sf-footer h2 { font-size: 16px; font-weight: 700; margin-bottom: 8px; }
 .sf-footer h2 { text-transform: uppercase; line-height: 1.6; }
 .sf-footer :where(p, h2, a, button, small) { color: white; }
-/* Keep white navigation text legible against the existing pink footer. */
-.sf-footer :where(nav h2, nav a, .sf-footer-social h2) {
-  text-shadow:
-    -1px -1px var(--sf-muted), 0 -1px var(--sf-muted), 1px -1px var(--sf-muted),
-    -1px 0 var(--sf-muted), 1px 0 var(--sf-muted),
-    -1px 1px var(--sf-muted), 0 1px var(--sf-muted), 1px 1px var(--sf-muted);
-}
 .sf-social-icons { display: flex; flex-wrap: wrap; gap: 6px; }
 .sf-social-icons :is(a, span) { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid rgb(255 255 255 / 55%); border-radius: 50%; color: white; }
 .sf-social-icons a:hover { background: rgb(255 255 255 / 15%); }
@@ -161,7 +154,6 @@ body:has(.storefront) [data-sonner-toaster], body:has(.storefront) [data-sonner-
 .sf-footer :where(a, button):focus-visible { outline-color: white; }
 .sf-footer nav a { display: flex; align-items: center; min-height: 44px; padding-block: 8px; overflow-wrap: anywhere; }
 .sf-footer nav a:hover { text-decoration: underline; }
-.sf-footer nav a:focus-visible { outline-color: var(--sf-ink); }
 .sf-footer small { grid-column: 1 / -1; font-size: 12px; }
 .sf-information { max-width: 900px; margin-block: 34px; padding: clamp(24px, 5vw, 60px); border-radius: 42px; background: var(--sf-white); box-shadow: var(--sf-shadow); overflow-wrap: anywhere; }
 .sf-information h1 { color: var(--sf-accent); font-size: clamp(1.8rem, 4vw, 3rem); line-height: 1.3; margin-bottom: 24px; }
