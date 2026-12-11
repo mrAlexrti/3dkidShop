@@ -20,6 +20,7 @@ import * as status from "../src/lib/status";
 import * as variants from "../src/lib/product-variants";
 import * as cart from "../src/lib/cart-items";
 import * as validation from "../src/lib/validations/checkout";
+import * as warehouseTypes from "../src/lib/np-warehouse-types";
 import * as events from "../src/lib/notifications/events";
 import * as callbacks from "../src/lib/notifications/telegram-actions";
 import * as brandedMail from "../src/lib/notifications/branded-email";
@@ -33,6 +34,8 @@ const logs: string[] = []; console.warn = (...args) => { logs.push(JSON.stringif
 const db = new PaymentMemory();
 const env: Record<string, string> = { MONO_ACQUIRING_TOKEN: "qa-private-token", ONLINE_PAYMENT_MODE: "live", SITE_URL: "https://shop.example.invalid", TELEGRAM_BOT_TOKEN: "qa-bot-token", TELEGRAM_ADMIN_CHAT_ID: "123", RESEND_API_KEY: "qa-email-token", EMAIL_FROM: "qa@example.invalid", CRON_SECRET: "qa-cron-secret" };
 const serverEnv = { readServerEnv: (name: string) => env[name] ?? "", getAuthSecret: () => "qa-result-secret" };
+const selectionProof = sourceModule<typeof import("../src/lib/np-selection")>(
+  "src/lib/np-selection.ts", { "node:crypto": crypto, "@/lib/server-env": serverEnv, "@/lib/np-warehouse-types": warehouseTypes });
 const forbidden = () => { throw new Error("UNEXPECTED_EXTERNAL_EFFECT"); };
 let creates = 0; let queries = 0; let emailSends = 0; const telegramSends: string[] = [];
 let invoiceHasEmail = false;
@@ -87,7 +90,7 @@ const initialization = sourceModule<typeof import("../src/lib/payments/initializ
 const adapter = sourceModule<typeof import("../src/lib/payments/mono-state")>("src/lib/payments/mono-state.ts", {});
 const online = sourceModule<typeof import("../src/lib/payments/online-payment")>("src/lib/payments/online-payment.ts", { "@/lib/server-env": serverEnv, "@/lib/payments/mono": mono });
 const retry = sourceModule<typeof import("../src/lib/payments/retry")>("src/lib/payments/retry.ts", { "node:crypto": crypto, "@/lib/prisma": { prisma: db }, "@/lib/server-env": serverEnv, "./order-result": result, "./retry-state": retryState, "./mono": mono, "./mono-state": adapter, "./transitions": lifecycle });
-const action = sourceModule<typeof import("../src/lib/actions/create-order")>("src/lib/actions/create-order.ts", { "node:crypto": crypto, "@/lib/product-variants": variants, "@/lib/cart-items": cart, "@/lib/payments/online-payment": online, "@/lib/payments/order-result": result, "@/lib/payments/checkout-identity": identity, "@/lib/payments/retry": retry, "@/lib/i18n": { translations }, "@/lib/prisma": { prisma: db }, "@/lib/validations/checkout": validation, "@/lib/notifications/orders": notifications, "@/lib/order-status": orderStatus, "@/lib/payments/mono": mono, "@/lib/payments/transitions": lifecycle, "@/lib/payments/initialization": initialization, "@/lib/payments/initialization-state": flags, "@/lib/payments/money": money, "@/lib/order-number": numbers, "@prisma/client": { Prisma } });
+const action = sourceModule<typeof import("../src/lib/actions/create-order")>("src/lib/actions/create-order.ts", { "node:crypto": crypto, "@/lib/np-selection": selectionProof, "@/lib/notifications/outbox": outbox, "@/lib/product-variants": variants, "@/lib/cart-items": cart, "@/lib/payments/online-payment": online, "@/lib/payments/order-result": result, "@/lib/payments/checkout-identity": identity, "@/lib/payments/retry": retry, "@/lib/i18n": { translations }, "@/lib/prisma": { prisma: db }, "@/lib/validations/checkout": validation, "@/lib/notifications/orders": notifications, "@/lib/order-status": orderStatus, "@/lib/payments/mono": mono, "@/lib/payments/transitions": lifecycle, "@/lib/payments/initialization": initialization, "@/lib/payments/initialization-state": flags, "@/lib/payments/money": money, "@/lib/order-number": numbers, "@prisma/client": { Prisma } });
 const reconciliation = sourceModule<typeof import("../src/lib/payments/reconciliation")>("src/lib/payments/reconciliation.ts", { "@/lib/prisma": { prisma: db }, "@/lib/payments/mono": mono, "@/lib/payments/mono-state": adapter, "@/lib/payments/transitions": lifecycle, "@/lib/payments/initialization-state": flags, "@/lib/payments/initialization": initialization, "./acceptance": acceptance });
 const webhook = sourceModule<typeof import("../src/app/api/payments/mono/webhook/route")>("src/app/api/payments/mono/webhook/route.ts", { "next/server": { NextResponse }, "@/lib/payments/mono": { ...mono, verifyMonoSignature: async (_raw: Buffer, signature: string) => signature === "qa-verified" }, "@/lib/payments/mono-state": adapter, "@/lib/payments/transitions": lifecycle });
 const statusRoute = sourceModule<typeof import("../src/app/api/payments/status/route")>("src/app/api/payments/status/route.ts", { "next/server": { NextResponse }, "@/lib/prisma": { prisma: db }, "@/lib/payments/order-result": result, "@/lib/payments/retry-state": retryState, "@/lib/payments/payment-state": states });
@@ -95,7 +98,7 @@ const work = sourceModule<typeof import("../src/lib/orders/take-into-work")>("sr
 const ttn = sourceModule<typeof import("../src/app/api/admin/orders/[id]/create-ttn/route")>("src/app/api/admin/orders/[id]/create-ttn/route.ts", { "next/server": { NextResponse }, "@/lib/prisma": { prisma: db }, "@/lib/payments/acceptance": acceptance, "@/lib/auth": { auth: async () => ({ user: { role: "ADMIN" } }) }, "@/lib/novaposhta": { createNovaPoshtaWaybill: forbidden }, "@/lib/notifications/orders": notifications, "@/lib/server-env": { readServerEnv: () => "https://shop.example.invalid" } });
 const admin = sourceModule<typeof import("../src/lib/actions/orders")>("src/lib/actions/orders.ts", { "@/lib/prisma": { prisma: db }, "@/lib/payments/acceptance": acceptance, "next/cache": { revalidatePath: () => {} }, "@/lib/actions/require-admin": { requireAdmin: async () => {} }, "@/lib/notifications/orders": notifications, "@/lib/order-status": orderStatus, "@/lib/payments/transitions": lifecycle, "@/lib/orders/take-into-work": work, "@/lib/status": status });
 const cron = sourceModule<typeof import("../src/app/api/cron/payments/route")>("src/app/api/cron/payments/route.ts", { "node:crypto": crypto, "next/server": { NextResponse }, "@/lib/server-env": serverEnv, "@/lib/payments/reconciliation": reconciliation, "@/lib/notifications/outbox": outbox });
-const data = { customerName: "Isolated", customerSurname: "QA", customerEmail: "qa@example.invalid", customerPhone: "+380000000000", deliveryType: "np_warehouse", npCityName: "QA city", npWarehouseRef: "manual", npWarehouseAddress: "QA address", paymentMethod: "card_online" };
+const data = { customerName: "Isolated", customerSurname: "QA", customerEmail: "qa@example.invalid", customerPhone: "+380000000000", deliveryType: "np_courier", npCityName: "QA city", npCourierAddress: "QA address", paymentMethod: "card_online" };
 const items: CartItem[] = [{ id: "p1", productId: "p1", name: "Forged", slug: "p1", image: "/images/placeholder.svg", price: .01, quantity: 1 }];
 const current = () => db.orders.at(-1)!;
 const submit = (key = crypto.randomUUID(), method = "card_online", comment?: string) => action.createOrder({ ...data, paymentMethod: method, comment }, items, "en", key);
@@ -114,19 +117,36 @@ function paid(patch: Row = {}) {
 const post = (snapshot: Row, signature = "qa-verified") => webhook.POST(new Request("https://shop.example.invalid/webhook", { method: "POST", headers: { "x-sign": signature }, body: JSON.stringify(snapshot) }));
 const runOutbox = () => outbox.recoverNotificationOutbox(new Date(Date.now() + 10000));
 async function verify() {
-  const { issueWarehouseSelection } = await import("../src/lib/np-selection");
+  const { issueCitySelection, issueWarehouseSelection } = selectionProof;
   const cityRef = "00000000-0000-4000-8000-000000000031";
   const warehouseRef = "00000000-0000-4000-8000-000000000032";
-  const selection = { ...data, npCityRef: cityRef, npWarehouseRef: warehouseRef,
-    npWarehouseSelection: issueWarehouseSelection(cityRef, warehouseRef, "np_warehouse", data.npWarehouseAddress) };
-  for (const method of ["cash_on_delivery", "card_online"]) {
-    reset();
-    const forged = await action.createOrder({ ...selection, deliveryType: "np_parcel_locker", paymentMethod: method }, items, "en", crypto.randomUUID());
-    assert.deepEqual(forged, { success: false, error: translations.en.checkout.lookup.invalidSelection });
-    assert.equal(db.orders.length, 0);
-    assert.ok((await action.createOrder({ ...selection, paymentMethod: method }, items, "en", crypto.randomUUID())).success);
-    assert.equal(current().novaPoshtaCityRef, cityRef);
-    assert.equal(current().novaPoshtaBranchRef, warehouseRef);
+  for (const deliveryType of ["np_warehouse", "np_parcel_locker"] as const) {
+    const selection = { ...data, deliveryType, npCityRef: cityRef, npWarehouseRef: warehouseRef,
+      npCitySelection: issueCitySelection(cityRef, data.npCityName),
+      npWarehouseAddress: "Verified synthetic pickup",
+      npWarehouseSelection: issueWarehouseSelection(cityRef, warehouseRef, deliveryType, "Verified synthetic pickup") };
+    for (const method of ["cash_on_delivery", "card_online"]) {
+      reset();
+      const otherCity = "00000000-0000-4000-8000-000000000033";
+      for (const patch of [
+        { deliveryType: deliveryType === "np_warehouse" ? "np_parcel_locker" : "np_warehouse" },
+        { npCityRef: "" }, { npWarehouseRef: "" }, { npWarehouseRef: "manual" },
+        { npCitySelection: "" }, { npWarehouseSelection: "" }, { npCityName: "Altered City" },
+        { npWarehouseAddress: "Altered label" },
+        { npCityRef: otherCity, npCitySelection: issueCitySelection(otherCity, data.npCityName) },
+      ]) {
+        assert.equal((await action.createOrder({ ...selection, ...patch, paymentMethod: method }, items, "en", crypto.randomUUID())).success, false);
+        assert.equal(db.orders.length, 0);
+        assert.equal(creates, 0);
+      }
+      assert.ok((await action.createOrder({ ...selection, paymentMethod: method }, items, "en", crypto.randomUUID())).success);
+      assert.equal(current().novaPoshtaCityRef, cityRef);
+      assert.equal(current().novaPoshtaBranchRef, warehouseRef);
+      if (method === "card_online") await post(paid());
+      assert.equal(current().checkoutAcceptance, "ACCEPTED");
+      assert.equal(current().novaPoshtaCityRef, cityRef);
+      assert.equal(current().novaPoshtaBranchRef, warehouseRef);
+    }
   }
   // A new storefront quote must not create an order/invoice if pricing changed
   // between browser reconciliation and the locked transaction. Legacy clients
@@ -182,14 +202,14 @@ async function verify() {
   assert.equal((await post(paid({ amount: 1 }))).status, 400); assert.equal(current().paidAt, null);
   assert.equal((await post(paid())).status, 200);
   assert.equal(current().checkoutAcceptance, "ACCEPTED"); assert.equal(current().number, "0001"); assert.ok(current().paidAt); assert.ok(current().acceptedAt); assert.equal(current().status, "PENDING");
-  assert.equal(db.notifications.length, 2); assert.equal(telegramSends.length, 0);
+  assert.equal(db.notifications.length, 2); assert.equal(telegramSends.length, 1);
   assert.equal(matches(current(), acceptance.operationalOrderWhere as Row), true);
   await Promise.all([post(paid()), post(paid()), runOutbox(), runOutbox()]);
   await runOutbox();
   assert.equal(telegramSends.length, 1, "Exactly one initial Telegram message TOTAL, not merely one creation event");
   assert.ok(telegramSends[0].startsWith("Нове замовлення")); assert.ok(telegramSends[0].includes("Оплата: Оплачено"));
   assert.ok(telegramSends[0].includes(`Створено: ${dates.formatManagerDateTime(current().createdAt as Date)}`));
-  assert.ok(telegramSends[0].includes(`Прийнято після оплати: ${dates.formatManagerDateTime(current().acceptedAt as Date)}`));
+  assert.doesNotMatch(telegramSends[0], /Прийнято після оплати/);
   assert.ok(telegramSends[0].includes(`Оплату підтверджено: ${dates.formatManagerDateTime(current().paidAt as Date)}`));
   assert.match(JSON.stringify(keyboards[0]), /ow1:/); assert.doesNotMatch(JSON.stringify(keyboards[0]), /oc1:|ox1:/);
   assert.ok(!telegramSends.some((text) => text.startsWith("Оплату підтверджено"))); assert.equal(emailSends, 1);
@@ -246,7 +266,7 @@ async function verify() {
 
   for (const failure of ["retry", "unknown", "permanent"] as const) {
     reset(); await submit(undefined, "card_online", comment); assert.equal(current().comment, comment);
-    await post(paid()); transport = failure; await runOutbox();
+    transport = failure; await post(paid());
     const row = db.notifications.find((entry) => entry.channel === "telegram")!;
     assert.equal(row.state, failure === "retry" ? "RETRY" : "UNKNOWN");
     transport = "ok"; await outbox.recoverNotificationOutbox(new Date(Date.now() + 120000));
@@ -255,11 +275,12 @@ async function verify() {
     if (failure === "retry") assert.equal(telegramSends[0], telegramSends[1]);
     if (failure !== "retry") assert.equal(row.state, "UNKNOWN");
   }
-  reset(); await submit(); await post(paid()); settingsFail = true; await runOutbox(); assert.equal(telegramSends.length, 0);
+  reset(); await submit(); settingsFail = true; await post(paid()); assert.equal(telegramSends.length, 0);
   settingsFail = false; await outbox.recoverNotificationOutbox(new Date(Date.now() + 120000)); assert.equal(telegramSends.length, 1);
-  reset(); await submit(); await post(paid()); Object.assign(db.notifications[0], { state: "SENDING", leaseUntil: new Date(0), dispatchId: "lost-worker" });
+  reset(); await submit(); settingsFail = true; await post(paid()); settingsFail = false;
+  Object.assign(db.notifications[0], { state: "SENDING", leaseUntil: new Date(0), dispatchId: "lost-worker" });
   await runOutbox(); assert.equal(db.notifications[0].state, "UNKNOWN"); assert.equal(telegramSends.length, 0);
-  reset(); await submit(); await post(paid()); telegramEnabled = false; await runOutbox();
+  reset(); await submit(); telegramEnabled = false; await post(paid()); await runOutbox();
   assert.equal(telegramSends.length, 0); assert.equal(emailSends, 1); assert.equal(db.notifications[0].state, "SUPPRESSED");
   reset(); env.ONLINE_PAYMENT_MODE = "sandbox"; await submit(); await post(paid()); await runOutbox();
   assert.equal(telegramSends.length + emailSends, 0); assert.ok(db.notifications.every((row) => row.state === "SUPPRESSED"));
@@ -271,9 +292,9 @@ async function verify() {
   db.orderNotification.create = originalCreate; assert.equal((await post(paid())).status, 200);
 
   // Receipt persistence failure after delivery must never cause a resend.
-  reset(); await submit(); await post(paid()); const originalUpdate = db.orderNotification.updateMany;
+  reset(); await submit(); const originalUpdate = db.orderNotification.updateMany;
   db.orderNotification.updateMany = async (args) => { if (args.data.state === "SENT") throw new Error("QA_LOST_RECEIPT_WRITE"); return originalUpdate(args); };
-  await assert.rejects(runOutbox()); assert.equal(telegramSends.length, 1);
+  assert.equal((await post(paid())).status, 200); assert.equal(telegramSends.length, 1);
   db.orderNotification.updateMany = originalUpdate;
   await outbox.recoverNotificationOutbox(new Date(Date.now() + 120000)); assert.equal(telegramSends.length, 1); assert.equal(db.notifications[0].state, "UNKNOWN");
 

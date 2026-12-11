@@ -233,8 +233,8 @@ async function run() {
     },
     "@/lib/payments/mono": provider, "@/lib/payments/transitions": transitions,
   });
-  const details = { customerName: "Cart", customerSurname: "Fixture", customerPhone: "0501112222", deliveryType: "np_warehouse",
-    npCityName: "Local city", npWarehouseRef: "manual", npWarehouseAddress: "Fixture", paymentMethod: "cash_on_delivery" };
+  const details = { customerName: "Cart", customerSurname: "Fixture", customerPhone: "0501112222", deliveryType: "np_courier",
+    npCityName: "Local city", npCourierAddress: "Fixture", paymentMethod: "cash_on_delivery" };
   assert.deepEqual(await createOrder({ ...details, customerPhone: 123 }, [], "en"), {
     success: false, field: "customerPhone", error: "Enter a valid phone number (10–15 digits)",
   });

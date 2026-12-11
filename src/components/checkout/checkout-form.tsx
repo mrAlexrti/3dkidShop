@@ -3,6 +3,7 @@
 import { useForm, useWatch } from "react-hook-form";
 import type { Control, FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import { CHECKOUT_COMMENT_LIMIT, checkoutFieldMessage, getCheckoutSchema, type CheckoutErrorField, type CheckoutInput } from "@/lib/validations/checkout";
 import { Button } from "@/components/ui/button";
 import { CartAmount } from "@/components/cart/cart-readiness";
@@ -19,7 +20,7 @@ import { cn } from "@/lib/utils";
 
 import { useLangStore } from "@/store/lang-store";
 import { useCitySearch, useWarehouses } from "./use-np-lookups";
-import { warehouseLabel } from "@/lib/np-warehouse-types";
+import { isProviderRef, warehouseLabel } from "@/lib/np-warehouse-types";
 import type { NPCity, NPWarehouse } from "@/lib/np-warehouse-types";
 
 function PaymentBtn({
@@ -90,6 +91,24 @@ const fieldTargets = {
 } satisfies Record<CheckoutErrorField, string>;
 
 const commentDraftKey = "3dkid:checkout-comment";
+const deliveryDraftKey = "3dkid:checkout-delivery-v1";
+const deliveryDraft = z.object({
+  scope: z.string().nullable(), revision: z.number(),
+  deliveryType: z.enum(["np_warehouse", "np_parcel_locker", "np_courier"]),
+  npCityName: z.string().max(500).optional(), npCityRef: z.string().max(36).optional(),
+  npCitySelection: z.string().max(80).optional(), npWarehouseAddress: z.string().max(500).optional(),
+  npWarehouseRef: z.string().max(36).optional(), npWarehouseSelection: z.string().max(80).optional(),
+  npCourierAddress: z.string().max(500).optional(),
+});
+const deliveryFields = ["deliveryType", "npCityName", "npCityRef", "npCitySelection", "npWarehouseAddress",
+  "npWarehouseRef", "npWarehouseSelection", "npCourierAddress"] as const;
+
+function recentSelection(value?: string) {
+  if (!value || !/^\d{13}\.[a-f\d]{64}$/.test(value)) return false;
+  const age = Date.now() - Number(value.slice(0, 13));
+  return age >= -60_000 && age <= 86_400_000;
+}
+
 function commentDraftContext() {
   const cart = useCartStore.getState();
   return { scope: cart.accountScope, revision: cart.checkoutRevision };
@@ -99,7 +118,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
   const { t, locale } = useLangStore();
   const c = t.checkout;
   const schema = useMemo(() => getCheckoutSchema(locale), [locale]);
-  const { clear, ready, verifyCart } = useCartStore();
+  const { clear, ready, verifyCart, accountScope, checkoutRevision, syncStatus } = useCartStore();
   const router = useRouter();
   const submitLock = useRef(false);
   const form = useRef<HTMLFormElement>(null);
@@ -108,11 +127,6 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
   const citySearch = useCitySearch();
   const wh = useWarehouses();
 
-  const [cityText, setCityText] = useState("");
-  const [cityPicked, setCityPicked] = useState(false);
-  const [warehouseText, setWarehouseText] = useState("");
-  const [warehousePicked, setWarehousePicked] = useState(false);
-
   const {
     register,
     handleSubmit,
@@ -120,6 +134,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
     setError,
     clearErrors,
     control,
+    watch,
     formState: { errors },
   } = useForm<CheckoutInput>({
     resolver: zodResolver(schema),
@@ -133,6 +148,13 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
 
   const deliveryType = useWatch({ control, name: "deliveryType" });
   const npCityRef    = useWatch({ control, name: "npCityRef" }) ?? "";
+  const cityText = useWatch({ control, name: "npCityName" }) ?? "";
+  const warehouseText = useWatch({ control, name: "npWarehouseAddress" }) ?? "";
+  const cityProof = useWatch({ control, name: "npCitySelection" });
+  const cityPicked = isProviderRef(npCityRef) && Boolean(cityProof);
+  const warehouseRef = useWatch({ control, name: "npWarehouseRef" });
+  const warehouseProof = useWatch({ control, name: "npWarehouseSelection" });
+  const warehousePicked = isProviderRef(warehouseRef) && Boolean(warehouseProof);
   const warehouseDeliveryType = deliveryType === "np_parcel_locker" ? "np_parcel_locker" : "np_warehouse";
   const comment = register("comment");
 
@@ -145,40 +167,62 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
     } catch { /* The form still works if tab storage is unavailable. */ }
   }, [setValue]);
 
-  function pickCity(c: NPCity) {
+  useEffect(() => {
+    if (accountScope === undefined || (syncStatus !== "guest" && syncStatus !== "ready")) return;
+    try {
+      const draft = deliveryDraft.safeParse(JSON.parse(sessionStorage.getItem(deliveryDraftKey) ?? "null"));
+      if (draft.success && draft.data.scope === accountScope && draft.data.revision === checkoutRevision) {
+        const restored = draft.data;
+        if (!isProviderRef(restored.npCityRef) || !recentSelection(restored.npCitySelection)) {
+          restored.npCityRef = restored.npCitySelection = "";
+        }
+        if (!restored.npCityRef || !isProviderRef(restored.npWarehouseRef) || !recentSelection(restored.npWarehouseSelection)) {
+          restored.npWarehouseRef = restored.npWarehouseSelection = "";
+        }
+        for (const field of deliveryFields) setValue(field, restored[field]);
+      }
+    } catch { /* The form works without session storage. */ }
+    const subscription = watch((values, { name }) => {
+      if (!deliveryFields.some(field => field === name)) return;
+      try {
+        const { scope, revision } = commentDraftContext();
+        if (scope !== accountScope || revision !== checkoutRevision) return;
+        const fields = Object.fromEntries(deliveryFields.map(field => [field, values[field]]));
+        sessionStorage.setItem(deliveryDraftKey, JSON.stringify({ scope, revision, ...fields }));
+      } catch { /* The form works without session storage. */ }
+    });
+    return () => subscription.unsubscribe();
+  }, [accountScope, checkoutRevision, syncStatus, setValue, watch]);
+
+  function clearPickup() {
     clearErrors(["npWarehouseRef", "npWarehouseAddress", "npWarehouseSelection"]);
-    setValue("npCityRef",  c.Ref,         { shouldValidate: true });
-    setValue("npCityName", c.Description, { shouldValidate: true });
     setValue("npWarehouseRef", "");
     setValue("npWarehouseSelection", "");
     setValue("npWarehouseAddress", "");
-    setCityText(c.Description);
-    setCityPicked(true);
-    setWarehouseText("");
-    setWarehousePicked(false);
-    citySearch.clear();
     wh.clear();
+  }
+
+  function pickCity(c: NPCity) {
+    clearPickup();
+    setValue("npCityRef", c.Ref);
+    setValue("npCitySelection", c.selection ?? "");
+    setValue("npCityName", c.Description.trim(), { shouldValidate: true });
+    citySearch.clear();
 
   }
 
   function changeDelivery(id: CheckoutInput["deliveryType"]) {
+    if (id === deliveryType) return;
     clearErrors(["deliveryType", "npWarehouseRef", "npWarehouseAddress", "npWarehouseSelection", "npCourierAddress"]);
     setValue("deliveryType", id);
-    setValue("npWarehouseRef", "");
-    setValue("npWarehouseSelection", "");
-    setValue("npWarehouseAddress", "");
-    setWarehouseText("");
-    setWarehousePicked(false);
-    wh.clear();
+    clearPickup();
   }
 
   function pickWarehouse(w: NPWarehouse) {
     const label = warehouseLabel(w);
-    setValue("npWarehouseRef", w.Ref, { shouldValidate: true });
-    setValue("npWarehouseSelection", w.selection ?? "", { shouldValidate: true });
+    setValue("npWarehouseRef", w.Ref);
+    setValue("npWarehouseSelection", w.selection ?? "");
     setValue("npWarehouseAddress", label, { shouldValidate: true });
-    setWarehouseText(label);
-    setWarehousePicked(true);
     wh.clear();
   }
 
@@ -199,12 +243,13 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
       const items = snapshot.items;
       const checkoutRevision = snapshot.checkoutRevision;
       const retryKey = data.paymentMethod === "card_online" && !snapshot.accountScope
-        ? await onlineCheckoutKey(data, items, checkoutRevision) : undefined;
+        ? await onlineCheckoutKey({ ...data, npCitySelection: undefined }, items, checkoutRevision) : undefined;
       if (!useCartStore.getState().ready() || useCartStore.getState().checkoutRevision !== checkoutRevision || useCartStore.getState().items !== items) return;
       const proof = snapshot.accountScope ? { scope: snapshot.accountScope, revision: snapshot.accountRevision } : undefined;
       const result = await createOrder(data, items, locale, retryKey, proof ? undefined : checkoutRetrySource(retryKey), true, proof);
       if (snapshot.accountScope !== useCartStore.getState().accountScope) return;
       if (result.success) {
+        try { sessionStorage.removeItem(deliveryDraftKey); } catch { /* Storage is optional. */ }
         if (retryKey) rememberCheckoutResult(retryKey, result.resultUrl);
         if (proof) {
           broadcastCart(CART_SYNC_KEY);
@@ -223,7 +268,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
       } else {
         const pendingPaymentUrl = result.pendingPaymentUrl;
         if (result.field) {
-          setError(result.field, { type: "server" });
+          setError(result.field, { type: "server", message: result.error });
           form.current?.querySelector<HTMLElement>(fieldTargets[result.field])?.focus();
         } else if (pendingPaymentUrl) {
           toast.error(result.error, { action: { label: c.pendingPaymentStatus, onClick: () => router.push(pendingPaymentUrl) } });
@@ -238,7 +283,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
     }
   };
 
-  const errorText = (field: CheckoutErrorField) => checkoutFieldMessage(locale, field, deliveryType);
+  const errorText = (field: CheckoutErrorField) => errors[field]?.message ?? checkoutFieldMessage(locale, field, deliveryType);
   const warehouseError = errors.npWarehouseSelection ? "npWarehouseSelection" :
     errors.npWarehouseRef || errors.npWarehouseAddress ? "npWarehouseRef" : null;
   const errorAttributes = (id: string, invalid: boolean) => ({ "aria-invalid": invalid, "aria-describedby": invalid ? id + "-error" : undefined });
@@ -308,17 +353,10 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
             <input
               value={cityText}
               onChange={(e) => {
-                clearErrors(["npWarehouseRef", "npWarehouseAddress", "npWarehouseSelection"]);
-                setCityText(e.target.value);
-                setCityPicked(false);
+                clearPickup();
                 setValue("npCityRef", "");
+                setValue("npCitySelection", "");
                 setValue("npCityName", e.target.value, { shouldValidate: true });
-                setValue("npWarehouseRef", "");
-                setValue("npWarehouseSelection", "");
-                setValue("npWarehouseAddress", "");
-                setWarehouseText("");
-                setWarehousePicked(false);
-                wh.clear();
                 citySearch.search(e.target.value);
               }}
               required id="np-city" placeholder={c.delivery.cityHint} {...errorAttributes("np-city", !!errors.npCityName)}
@@ -333,6 +371,8 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
             )}
           </div>
           {errors.npCityName && <p id="np-city-error" role="alert" className="mt-1 text-xs text-pink-600">{errorText("npCityName")}</p>}
+          {cityPicked && deliveryType !== "np_courier" && <p className="mt-1 text-xs text-green-700">{c.lookup.citySelected}</p>}
+          {!cityPicked && cityText && deliveryType !== "np_courier" && !errors.npCityName && <p className="mt-1 text-xs text-ink/60">{c.lookup.selectCity}</p>}
           {citySearch.error && <p className="mt-1 text-xs text-pink-600">{c.lookup.unavailable}</p>}
           {citySearch.error && <button type="button" className="text-sm underline" onClick={() => citySearch.search(cityText)}>{c.lookup.retry}</button>}
           {!cityPicked && !citySearch.error && !citySearch.loading && cityText.trim().length >= 2 && citySearch.cities.length === 0 &&
@@ -356,27 +396,12 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
         </div>
 
         {/* Відділення / поштомат */}
-        {(npCityRef || cityText.trim().length >= 2) && deliveryType !== "np_courier" && (
+        {cityPicked && deliveryType !== "np_courier" && (
           <div className="mb-3">
             <label htmlFor="np-warehouse" className="mb-1 block text-xs font-medium text-ink/60">
               {deliveryType === "np_parcel_locker" ? c.delivery.locker : c.delivery.warehouse}
             </label>
             {wh.loading && <p role="status" className="mb-1 flex items-center gap-2 text-xs text-ink/60"><Loader2 size={14} className="animate-spin" />{c.delivery.loading}</p>}
-            {(wh.error && !wh.hasMore) || !npCityRef ? (
-              <input
-                className={inp}
-                required id="np-warehouse" {...errorAttributes("np-warehouse", !!warehouseError)} placeholder={deliveryType === "np_parcel_locker" ? c.lookup.manualLocker : c.lookup.manualBranch}
-                value={warehouseText}
-                onChange={(e) => {
-                  clearErrors("npWarehouseSelection");
-                  setWarehouseText(e.target.value);
-                  setValue("npWarehouseRef", e.target.value ? "manual" : "", { shouldValidate: true });
-                  setValue("npWarehouseSelection", "");
-                  setValue("npWarehouseAddress", e.target.value, { shouldValidate: true });
-                }}
-              />
-            ) : (
-              <>
                 <div className="relative">
                   <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/30" />
                   <input
@@ -389,10 +414,8 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
                     }
                     autoComplete="off"
                     onChange={(e) => {
-                      clearErrors("npWarehouseSelection");
+                      clearErrors(["npWarehouseRef", "npWarehouseAddress", "npWarehouseSelection"]);
                       const nextValue = e.target.value;
-                      setWarehouseText(nextValue);
-                      setWarehousePicked(false);
                       setValue("npWarehouseRef", "");
                       setValue("npWarehouseSelection", "");
                       setValue("npWarehouseAddress", nextValue, { shouldValidate: true });
@@ -418,16 +441,12 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
                 {warehouseText.trim().length > 0 && !wh.loading && !warehousePicked && wh.warehouses.length === 0 && !wh.error && !wh.hasMore && !wh.limited && (
                   <p className="mt-1 text-xs text-ink/60">{deliveryType === "np_parcel_locker" ? c.lookup.noLockers : c.lookup.noBranches}</p>
                 )}
-              </>
-            )}
-            {wh.error && <p className="mt-1 text-xs text-pink-600">{c.lookup.unavailable}</p>}
+            {warehousePicked && <p className="mt-1 text-xs text-green-700">{c.lookup.pointSelected}</p>}
+            {!warehousePicked && warehouseText && !warehouseError && <p className="mt-1 text-xs text-ink/60">{c.lookup.selectPoint}</p>}
+            {wh.error && <p role="alert" className="mt-1 text-xs text-pink-600">{c.lookup.unavailable}</p>}
             {(wh.hasMore || wh.error) && !wh.loading && npCityRef && <button type="button" className="mt-1 text-sm underline" onClick={() => {
               if (wh.hasMore) wh.more();
-              else {
-                setValue("npWarehouseRef", "");
-                setValue("npWarehouseSelection", "");
-                wh.search(npCityRef, warehouseText, warehouseDeliveryType);
-              }
+              else wh.search(npCityRef, warehouseText, warehouseDeliveryType);
             }}>{wh.error ? c.lookup.retry : c.lookup.more}</button>}
             {wh.limited && <p className="mt-1 text-xs text-ink/60">{c.lookup.limited}</p>}
             {warehouseError && (
@@ -452,6 +471,7 @@ export function CheckoutForm({ onlineCardEnabled, contact }: { onlineCardEnabled
 
         {/* Hidden fields */}
         <input type="hidden" {...register("npCityRef")} />
+        <input type="hidden" {...register("npCitySelection")} />
         <input type="hidden" {...register("npCityName")} />
         <input type="hidden" {...register("npWarehouseRef")} />
         <input type="hidden" {...register("npWarehouseSelection")} />

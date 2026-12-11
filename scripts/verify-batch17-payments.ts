@@ -131,7 +131,7 @@ const post = async (body = snapshot(), invalid = false) => {
     method: "POST", body: raw, headers: { "x-sign": invalid ? signature.slice(0, -4) + "AAAA" : signature },
   }));
 };
-const checkout = { customerName: "Isolated", customerSurname: "QA", customerEmail: "qa@example.invalid", customerPhone: "+380000000000", deliveryType: "np_warehouse", npCityName: "QA city", npWarehouseRef: "manual", npWarehouseAddress: "QA address", paymentMethod: "card_online" };
+const checkout = { customerName: "Isolated", customerSurname: "QA", customerEmail: "qa@example.invalid", customerPhone: "+380000000000", deliveryType: "np_courier", npCityName: "QA city", npCourierAddress: "QA address", paymentMethod: "card_online" };
 const items = [{ id: "p1", productId: "p1", name: "Forged", slug: "p1", image: "/images/placeholder.svg", price: 0.01, quantity: 1 }];
 async function verify() {
   assert.equal(money.moneyMinorUnits("0.29"), 29); assert.equal(money.moneyMinorUnits("99999999.99"), 9999999999);

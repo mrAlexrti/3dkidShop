@@ -7,7 +7,7 @@ import { getOnlinePaymentConfig } from "@/lib/payments/online-payment";
 import { getOrderResultPath, getAttemptResultPath } from "@/lib/payments/order-result";
 import { createHmac, randomUUID } from "node:crypto";
 import { checkoutIdentity } from "@/lib/payments/checkout-identity";
-import { validWarehouseSelection } from "@/lib/np-selection";
+import { validCitySelection, validWarehouseSelection } from "@/lib/np-selection";
 import { verifiedPaymentRetry, type PaymentRetrySource } from "@/lib/payments/retry";
 
 
@@ -166,8 +166,7 @@ export async function createOrder(
   const parsed = getCheckoutSchema(language).safeParse(data);
   if (!parsed.success) {
     const field = checkoutErrorField(parsed.error.issues[0]?.path[0]);
-    const deliveryType = data && typeof data === "object" && "deliveryType" in data ? data.deliveryType : undefined;
-    return field ? { success: false, field, error: checkoutFieldMessage(language, field, deliveryType) } : { success: false, error: errors.invalid };
+    return field ? { success: false, field, error: parsed.error.issues[0].message } : { success: false, error: errors.invalid };
   }
   if (!items || items.length === 0) {
     return { success: false, error: errors.empty };
@@ -176,7 +175,7 @@ export async function createOrder(
     return { success: false, error: errors.products };
   }
 
-  const { npWarehouseSelection, ...checkout } = parsed.data;
+  const { npCitySelection, npWarehouseSelection, ...checkout } = parsed.data;
   const d = { ...checkout, customerEmail: checkout.customerEmail || "" };
   const customer = await customerSession();
   const customerId = customer?.id ?? null;
@@ -232,10 +231,13 @@ export async function createOrder(
     }
   }
 
-  const manualWarehouse = d.npWarehouseRef === "manual";
-  if (d.deliveryType !== "np_courier" && !manualWarehouse &&
-      !validWarehouseSelection(d.npCityRef, d.npWarehouseRef, d.deliveryType, d.npWarehouseAddress ?? "", npWarehouseSelection)) {
-    return { success: false, field: "npWarehouseSelection", error: checkoutFieldMessage(language, "npWarehouseSelection", d.deliveryType) };
+  if (d.deliveryType !== "np_courier") {
+    if (!validCitySelection(d.npCityRef ?? "", d.npCityName, npCitySelection ?? "")) {
+      return { success: false, field: "npCityName", error: translations[language].checkout.lookup.selectCity };
+    }
+    if (!validWarehouseSelection(d.npCityRef, d.npWarehouseRef, d.deliveryType, d.npWarehouseAddress ?? "", npWarehouseSelection)) {
+      return { success: false, field: "npWarehouseSelection", error: checkoutFieldMessage(language, "npWarehouseSelection", d.deliveryType) };
+    }
   }
   const onlineConfig = d.paymentMethod === "card_online" ? getOnlinePaymentConfig() : null;
   if (d.paymentMethod === "card_online" && retrySource) {
@@ -326,11 +328,11 @@ export async function createOrder(
             shippingAddress,
             deliveryMethod: d.deliveryType,
             city: d.npCityName,
-            postalCode: manualWarehouse ? "—" : d.npWarehouseRef || d.npCityRef || "—",
+            postalCode: d.npWarehouseRef || d.npCityRef || "—",
             novaPoshtaCity: d.npCityName,
-            novaPoshtaCityRef: manualWarehouse ? null : d.npCityRef || null,
+            novaPoshtaCityRef: d.npCityRef || null,
             novaPoshtaBranch: (d.deliveryType === "np_courier" ? d.npCourierAddress : d.npWarehouseAddress) || null,
-            novaPoshtaBranchRef: manualWarehouse ? null : d.npWarehouseRef || null,
+            novaPoshtaBranchRef: d.npWarehouseRef || null,
             comment: d.comment,
             paymentMethod: PAYMENT_LABELS[d.paymentMethod],
             ...(onlineConfig ? {

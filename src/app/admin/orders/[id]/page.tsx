@@ -127,6 +127,7 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
                 city: order.novaPoshtaCity ?? order.city, cityRef: order.novaPoshtaCityRef ?? "",
                 branch: order.novaPoshtaBranch ?? "", branchRef: order.novaPoshtaBranchRef ?? "",
               } : null} /> : <h2 className="mb-4 font-display text-lg">{copy.customer}</h2>}
+            {pickupDelivery && !hasPickupRefs && <p className="mb-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{copy.incompletePickup}</p>}
             <dl className="space-y-2 text-sm">
               <div><dt className="text-ink/50">{contact.name}</dt><dd>{order.customerName}</dd></div>
               <div><dt className="text-ink/50">{copy.email}</dt><dd>{email || "—"}</dd></div>

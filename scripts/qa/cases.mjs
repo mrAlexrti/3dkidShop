@@ -115,7 +115,7 @@ add("focused", "payment", [
 ]);
 add("focused", "delivery", [
   ["DEL-01", "QA-06/07", "Return fixture city, branch and locker results and handle an upstream error through the app route."],
-  ["DEL-02", "QA-06/07", "Use city, branch and locker controls and place an isolated COD order with manual delivery fallback."],
+  ["DEL-02", "QA-06/07", "Verify city, branch and locker selection, outage recovery and a signed Dnipro pickup in an isolated COD order."],
   ["CHECKOUT-VALIDATION", "QA-06/07", "Focus and describe localized contact and delivery errors while preserving editable checkout drafts."],
 ]);
 add("focused", "catalog", [

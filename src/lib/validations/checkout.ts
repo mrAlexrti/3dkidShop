@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { translations, type Locale } from "@/lib/i18n";
 import { validPhone } from "@/lib/customer/form-validation";
+import { isProviderRef } from "@/lib/np-warehouse-types";
 
 export const CHECKOUT_COMMENT_LIMIT = 800;
 
@@ -20,6 +21,7 @@ export function getCheckoutSchema(locale: Locale = "ua") {
   deliveryType: z.enum(["np_warehouse", "np_parcel_locker", "np_courier"], { error: message.deliveryType }),
 
   npCityRef: z.string().optional(),
+  npCitySelection: z.string().max(80, message.city).optional(),
   npCityName: z.string({ error: message.city }).trim().min(2, message.city),
   npWarehouseRef: z.string().optional(),
   npWarehouseAddress: z.string().optional(),
@@ -30,7 +32,11 @@ export function getCheckoutSchema(locale: Locale = "ua") {
 
   comment: z.string().max(CHECKOUT_COMMENT_LIMIT, message.comment).optional(),
 }).superRefine((data, ctx) => {
-  if ((data.deliveryType === "np_warehouse" || data.deliveryType === "np_parcel_locker") && !data.npWarehouseRef?.trim()) {
+  const pickup = data.deliveryType !== "np_courier";
+  if (pickup && (!isProviderRef(data.npCityRef) || !data.npCitySelection)) {
+    ctx.addIssue({ code: "custom", path: ["npCityName"], message: translations[locale].checkout.lookup.selectCity });
+  }
+  if (pickup && (!isProviderRef(data.npWarehouseRef) || !data.npWarehouseSelection)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["npWarehouseRef"],
@@ -38,7 +44,7 @@ export function getCheckoutSchema(locale: Locale = "ua") {
     });
   }
 
-  if ((data.deliveryType === "np_warehouse" || data.deliveryType === "np_parcel_locker") && !data.npWarehouseAddress?.trim()) {
+  if (pickup && !data.npWarehouseAddress?.trim()) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["npWarehouseAddress"],

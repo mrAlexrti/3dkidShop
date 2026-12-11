@@ -8,5 +8,5 @@ export async function generateMetadata() {
 }
 
 export default function AccountLayout({ children }: { children: React.ReactNode }) {
-  return <div className="sf-shell ac-shell">{children}</div>;
+  return children;
 }

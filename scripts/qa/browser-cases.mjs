@@ -70,30 +70,33 @@ export async function runCase(id, browser) {
       && document.querySelector(${JSON.stringify(secret)}).value === ${JSON.stringify(badPassword)}`);
     const ephemeral = () => evaluate(`![location.href, document.cookie, JSON.stringify({...localStorage}), JSON.stringify({...sessionStorage})]
       .some(value => [${JSON.stringify(password)}, ${JSON.stringify(badPassword)}].some(secret => value.includes(secret)))`);
-    await localized(en ? 1280 : 390, en ? "en" : "ua");
-    await go("/account/sign-in");
-    assert.equal(await read(secret, "type"), "password");
-    assert.equal(await read(secret, "autocomplete"), "current-password");
-    await fill(email, customer.email);
-    await fill(secret, badPassword);
-    await click(toggle);
-    await until(async () => await read(secret, "type") === "text", "reveal before credentials are rejected");
-    await submit();
-    await textIncludes(failure, "main");
-    assert.equal(await equalValues(), true, "Both input values survive rejection");
-    assert.equal(await read(secret, "type"), "password", "Rejection remasks immediately");
-    assert.equal(await ephemeral(), true, "No password in browser storage, cookies or URL");
-    await click(toggle);
-    await until(async () => await read(secret, "type") === "text", "reveal after rejection");
-    assert.equal(await equalValues(), true, "Both fields remain editable");
-    assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
-    await fill(secret, password);
-    await submit();
-    await path("/account");
-    await accountCookie();
-    assert.equal(await evaluate("!document.querySelector('main input[autocomplete=current-password]')"), true);
-    assert.equal(await ephemeral(), true);
-    return pass(`${en ? "Desktop EN" : "Mobile UA"} rejected, remasked, preserved values, revealed again and signed in on correction.`);
+    for (const width of [1280, 390]) {
+      await localized(width, en ? "en" : "ua");
+      await go("/account/sign-in");
+      assert.equal(await read(secret, "type"), "password");
+      assert.equal(await read(secret, "autocomplete"), "current-password");
+      await fill(email, customer.email);
+      await fill(secret, badPassword);
+      await click(toggle);
+      await until(async () => await read(secret, "type") === "text", "reveal before credentials are rejected");
+      await submit();
+      await textIncludes(failure, "main");
+      assert.equal(await equalValues(), true, "Both input values survive rejection");
+      assert.equal(await read(secret, "type"), "password", "Rejection remasks immediately");
+      assert.equal(await ephemeral(), true, "No password in browser storage, cookies or URL");
+      await click(toggle);
+      await until(async () => await read(secret, "type") === "text", "reveal after rejection");
+      assert.equal(await equalValues(), true, "Both fields remain editable");
+      assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+      await fill(secret, password);
+      await submit();
+      await path("/account");
+      await accountCookie();
+      assert.equal(await evaluate("!document.querySelector('main input[autocomplete=current-password]')"), true);
+      assert.equal(await ephemeral(), true);
+      await browser.signOut();
+    }
+    return pass("Rejected, remasked, preserved values and signed in after correction at 1280 and 390 CSS pixels.");
   }
 
   if (id === "PROFILE-01") {
@@ -474,14 +477,16 @@ export async function runCase(id, browser) {
     const customerBefore = await db.user.findUniqueOrThrow({ where: { id: owner.id } });
     const originalCookie = await accountCookie();
     const correctedEmail = "corrected-contact@example.test";
+    const dnipro = "м. Дніпро, Дніпропетровська обл.";
+    const dniproRef = "db5c88f0-391c-11dd-90d9-001a92567626";
+    const lockerRef = "14e60d67-9082-11ef-98f8-d4f5ef0df2b9";
     const fixture = await db.order.create({ data: {
       number: "4004", checkoutAcceptance: "ACCEPTED", acceptedAt: new Date(), status: "PROCESSING",
       customerName: "Wrong Recipient", customerFirstName: "Wrong", customerLastName: "Recipient",
       customerPhone: "0500000000", customerEmail: owner.email, customerId: owner.id,
-      deliveryMethod: "np_warehouse", city: "Synthetic City", postalCode: "00000000-0000-4000-8000-000000000032",
-      novaPoshtaCity: "Synthetic City", novaPoshtaCityRef: "00000000-0000-4000-8000-000000000031",
-      novaPoshtaBranch: "Original Branch", novaPoshtaBranchRef: "00000000-0000-4000-8000-000000000032",
-      shippingAddress: "Original Branch", paymentMethod: "Оплата карткою онлайн", paymentProvider: "mono",
+      deliveryMethod: "np_parcel_locker", city: "Дніпро", postalCode: "—",
+      novaPoshtaCity: "Дніпро", novaPoshtaCityRef: null, novaPoshtaBranch: "47081", novaPoshtaBranchRef: null,
+      shippingAddress: "Нова Пошта — поштомат: Дніпро, поштомат: 47081", paymentMethod: "Оплата карткою онлайн", paymentProvider: "mono",
       paymentStatus: "PAID", paidAt: new Date(), paymentInvoiceId: "qa-recipient-invoice",
       subtotal: 100, total: 100, comment: "Existing synthetic order comment",
     } });
@@ -493,8 +498,11 @@ export async function runCase(id, browser) {
     await localized(390, "ua");
     await admin();
     await go(page);
+    await textIncludes("Підтвердьте місто та пункт Нової Пошти", "#admin-content");
+    assert.equal(await evaluate("[...document.querySelectorAll('#admin-content button')].some(b => b.textContent.includes('Створити ТТН'))"), false);
     await adminClick("Редагувати");
     assert.equal(await read(recipientInput("customerName"), "value"), "Wrong");
+    assert.equal(await read('#admin-content input[placeholder="Адреса або номер поштомата…"]', "value"), "47081");
     await fill(recipientInput("customerName"), "Discarded");
     await adminClick("Скасувати");
     assert.equal((await getOrder()).customerName, fixture.customerName);
@@ -511,6 +519,12 @@ export async function runCase(id, browser) {
     await fill(recipientInput("customerPhone"), "+380501112222");
     const city = '#admin-content input[placeholder="Почніть вводити місто..."]';
     const branch = '#admin-content input[placeholder="Адреса або номер відділення…"]';
+    const changePickup = method => evaluate(`(() => {
+      const select = document.querySelector("#admin-content form select");
+      select.value = ${JSON.stringify(method)};
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    await changePickup("np_warehouse");
     await fill(city, "Alternate");
     assert.equal(await read(branch, "value"), "");
     assert.equal(await read(branch, "disabled"), true);
@@ -539,20 +553,24 @@ export async function runCase(id, browser) {
     await textIncludes(correctedEmail, "#admin-content");
     await clickLabel("Edit", "#admin-content button");
     assert.equal(await read(recipientInput("customerPhone"), "value"), "+380501112222");
-    await evaluate(`(() => {
-      const select = document.querySelector("#admin-content form select");
-      select.value = "np_parcel_locker";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    })()`);
+    await changePickup("np_parcel_locker");
     const locker = '#admin-content input[placeholder="Parcel locker address or number…"]';
     assert.equal(await read(locker, "value"), "");
-    await fill(locker, "Locker");
-    await adminClick("Synthetic Locker");
+    await fill('#admin-content input[placeholder="Start typing a city..."]', "Дніпро");
+    await adminClick(dnipro);
+    await fill(locker, "47081");
+    await adminClick("№47081");
     await adminClick("Save changes");
     await textIncludes("Recipient details saved.", "#admin-content [role=status]");
     const saved = await getOrder();
     assert.equal(saved.deliveryMethod, "np_parcel_locker");
-    assert.equal(saved.novaPoshtaBranch, "Synthetic Locker");
+    assert.equal(saved.novaPoshtaCity, dnipro);
+    assert.equal(saved.novaPoshtaCityRef, dniproRef);
+    assert.equal(saved.novaPoshtaBranchRef, lockerRef);
+    assert.match(saved.novaPoshtaBranch, /№47081.*Менахем Мендл Шнеєрсона/);
+    assert.ok(saved.shippingAddress.includes(saved.novaPoshtaBranch));
+    assert.equal(saved.city, dnipro);
+    assert.equal(await evaluate("[...document.querySelectorAll('#admin-content button')].some(b => b.textContent.includes('Create waybill'))"), true);
     assert.equal(saved.postalCode, saved.novaPoshtaBranchRef);
     assert.equal(saved.orderContactEmail, correctedEmail);
     for (const key of ["number", "customerEmail", "customerId", "paymentMethod", "paymentStatus", "paymentInvoiceId", "paidAt",
@@ -646,7 +664,7 @@ export async function runCase(id, browser) {
       amount: Number(order.total) * 100, ccy: 980, status: "success", modifiedDate: paymentTime });
     const recover = () => fetch(origin + "/api/cron/payments", { headers: { Authorization: "Bearer local-mock-only" } });
     const state = (order, channel) => order.notifications.find(notice => notice.channel === channel)?.state;
-    const attempt = async ({ name, locale, signedIn, online, comment, email, restore }) => {
+    const attempt = async ({ name, locale, signedIn, online, comment, email, restore, pickupLocker = false }) => {
       await localized(locale === "ua" ? 390 : 1280, locale);
       if (signedIn) await auth(name.toLowerCase().replaceAll(" ", "-"));
       await addFixtureProduct();
@@ -666,10 +684,11 @@ export async function runCase(id, browser) {
       await fill("#customerSurname", "Fixture");
       await fill("#customerPhone", "0501112222");
       if (email !== undefined) await fill("#customerEmail", email);
-      await fill("#np-city", "Synthetic");
-      await clickLabel("Synthetic City");
-      await fill("#np-warehouse", "Branch");
-      await clickLabel("Synthetic Branch");
+      if (pickupLocker) await clickLabel(locale === "ua" ? "Поштомат" : "Parcel Locker", ".sf-delivery-options button");
+      await fill("#np-city", pickupLocker ? "Дніпро" : "Synthetic");
+      await clickLabel(pickupLocker ? "м. Дніпро" : "Synthetic City");
+      await fill("#np-warehouse", pickupLocker ? "47081" : "Branch");
+      await clickLabel(pickupLocker ? "№47081" : "Synthetic Branch");
       const choices = "#checkout-payment-options button";
       if (!online) await click(choices + ":nth-child(2)");
       assert.deepEqual(await evaluate(`[...document.querySelectorAll("${choices}")].map(el => el.getAttribute("aria-pressed"))`), online ? ["true", "false"] : ["false", "true"]);
@@ -679,6 +698,8 @@ export async function runCase(id, browser) {
       const order = await row(name);
       assert.equal(Boolean(order.customerId), signedIn);
       assert.equal(order.comment ?? "", comment);
+      assert.equal(order.novaPoshtaCityRef, pickupLocker ? "db5c88f0-391c-11dd-90d9-001a92567626" : "00000000-0000-4000-8000-000000000031");
+      assert.equal(order.novaPoshtaBranchRef, pickupLocker ? "14e60d67-9082-11ef-98f8-d4f5ef0df2b9" : "00000000-0000-4000-8000-000000000032");
       assert.equal(order.checkoutAcceptance, online ? "PROVISIONAL" : "ACCEPTED");
       assert.equal(order.notifications.length, online ? 0 : 2);
       return order;
@@ -693,6 +714,9 @@ export async function runCase(id, browser) {
     const accepted = await row("Guest Online");
     assert.equal(accepted.checkoutAcceptance, "ACCEPTED");
     assert.equal(accepted.paymentStatus, "PAID");
+    for (const field of ["novaPoshtaCityRef", "novaPoshtaBranchRef", "novaPoshtaCity", "novaPoshtaBranch", "shippingAddress"]) {
+      assert.equal(accepted[field], guestOnline[field]);
+    }
     assert.equal(state(accepted, "telegram"), "RETRY");
     assert.equal(state(accepted, "email"), "SENT");
     assert.equal(telegram().filter(m => m.text.includes(literal)).length, 1);
@@ -737,6 +761,8 @@ export async function runCase(id, browser) {
     await db.order.update({ where: { id: signedOnline.id }, data: { paymentNextCheckAt: new Date(0) } });
     assert.deepEqual((await Promise.all([recover(), send(signedOnline)])).map(r => r.status), [200, 200]);
     const paid = await row("Account Online");
+    assert.equal(paid.novaPoshtaCityRef, signedOnline.novaPoshtaCityRef);
+    assert.equal(paid.novaPoshtaBranchRef, signedOnline.novaPoshtaBranchRef);
     assert.equal(state(paid, "telegram"), "SENT");
     assert.equal(state(paid, "email"), "UNKNOWN");
     assert.equal(telegram().filter(m => m.text.includes(maximum)).length, 1);
@@ -755,7 +781,33 @@ export async function runCase(id, browser) {
     await go("/admin/orders/" + authCod.id);
     assert.equal(await read("dd.whitespace-pre-wrap", "textContent"), "Однорядковий <tag>");
     assert.equal(log("invoices.ndjson").length, 2);
-    return pass("Four real browser checkout submissions through local mocked providers. Verified comment restoration and persistence, delayed/duplicate paid callbacks, immediate and recovered sends, fresh TTN and stages, keyboard eligibility, channel isolation, and no UNKNOWN resend.");
+    await browser.signOut();
+    put("telegram-outcome", "sent");
+    for (const [name, locale, signedIn, online] of [
+      ["Guest COD Locker", "ua", false, false],
+      ["Guest Online Locker", "en", false, true],
+      ["Account COD Locker", "en", true, false],
+      ["Account Online Locker", "ua", true, true],
+    ]) {
+      const order = await attempt({ name, locale, signedIn, online, comment: "", email: "", pickupLocker: true });
+      if (online) {
+        assert.equal((await send(order)).status, 200);
+        const finalized = await row(name);
+        assert.equal(finalized.checkoutAcceptance, "ACCEPTED");
+        assert.equal(finalized.paymentStatus, "PAID");
+        for (const field of ["novaPoshtaCityRef", "novaPoshtaBranchRef", "novaPoshtaCity", "novaPoshtaBranch", "shippingAddress"]) {
+          assert.equal(finalized[field], order[field]);
+        }
+        const lockerInvoice = log("invoices.ndjson").find(invoice => invoice.invoiceId === order.paymentInvoiceId);
+        await go(lockerInvoice.resultPath);
+        if (!signedIn) {
+          await until(() => evaluate('JSON.parse(localStorage.getItem("stikr-cart-v2"))?.state?.items?.length === 0'), "paid guest locker cart cleared");
+        }
+      }
+      if (signedIn) await browser.signOut();
+    }
+    assert.equal(log("invoices.ndjson").length, 4);
+    return pass("Eight browser checkouts combined guest and account, COD and online, and branch and Dnipro locker. Verified canonical destination through payment, comments, deferred and duplicate callbacks, waybill, notification stages, keyboard eligibility, channel isolation and UNKNOWN handling.");
   }
 
   if (id === "PAY-07") {
@@ -859,24 +911,53 @@ export async function runCase(id, browser) {
     await clickLabel("Synthetic Locker");
     assert.equal(await read("#np-warehouse", "value"), "Synthetic Locker");
     await fill("#np-warehouse", "failure");
-    await textIncludes("Nova Poshta is temporarily unavailable. You can enter the details manually.", "main");
-    assert.equal(await read("#np-warehouse", "placeholder"), "Enter parcel locker details manually");
-    await fill("#np-warehouse", "Fixture locker 123");
+    await textIncludes("Nova Poshta is temporarily unavailable. Please try again.", "main");
+    await clickLabel("Try again", "main button");
+    await textIncludes("Nova Poshta is temporarily unavailable. Please try again.", "main");
     await fill("#customerName", "QA Delivery");
     await fill("#customerSurname", "Fixture");
     await fill("#customerPhone", "0501112222");
     await submit();
+    await textIncludes("Select a parcel locker", "#np-warehouse-error");
+    assert.equal(await db.order.count({ where: { customerName: "QA Delivery Fixture" } }), 0);
+    await fill("#np-city", "Дніпро");
+    assert.equal(await read("#np-warehouse", "value"), undefined);
+    await submit();
+    await textIncludes("Select a city from the Nova Poshta list.", "#np-city-error");
+    await clickLabel("м. Дніпро");
+    await fill("#np-warehouse", "slow");
+    await new Promise(resolve => setTimeout(resolve, 500));
+    await fill("#np-warehouse", "missing");
+    await textIncludes("No matching parcel lockers", "main");
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    assert.equal(await evaluate("[...document.querySelectorAll('main button')].some(b => b.textContent.includes('№47081'))"), false);
+    await fill("#np-warehouse", "4708");
+    await clickLabel("Show more");
+    assert.equal(await read('input[name="npWarehouseRef"]', "value"), "");
+    await fill("#np-warehouse", "47081");
+    await submit();
+    await textIncludes("Select a parcel locker", "#np-warehouse-error");
+    assert.equal(await db.order.count({ where: { customerName: "QA Delivery Fixture" } }), 0);
+    await clickLabel("№47081");
+    await go("/catalog");
+    await go("/checkout");
+    await until(() => evaluate("document.querySelector('#np-warehouse')?.value.includes('47081')"), "verified pickup draft restored");
+    await fill("#customerName", "QA Delivery");
+    await fill("#customerSurname", "Fixture");
+    await fill("#customerPhone", "0501112222");
+    await evaluate("const checkoutForm = document.querySelector('.sf-checkout-form'); checkoutForm.requestSubmit(); checkoutForm.requestSubmit();");
     await path("/checkout/success");
+    assert.equal(await db.order.count({ where: { customerName: "QA Delivery Fixture" } }), 1);
     const order = await db.order.findFirstOrThrow({ where: { customerName: "QA Delivery Fixture" }, include: { items: true } });
     assert.equal(order.customerId, null);
     assert.equal(order.paymentMethod, "Накладений платіж");
     assert.equal(order.deliveryMethod, "np_parcel_locker");
-    assert.equal(order.novaPoshtaBranchRef, null);
-    assert.equal(order.novaPoshtaCityRef, null);
-    assert.match(order.shippingAddress, /Fixture locker 123/);
+    assert.equal(order.novaPoshtaBranchRef, "14e60d67-9082-11ef-98f8-d4f5ef0df2b9");
+    assert.equal(order.novaPoshtaCityRef, "db5c88f0-391c-11dd-90d9-001a92567626");
+    assert.match(order.shippingAddress, /47081.*Менахем Мендл Шнеєрсона/);
     assert.equal(order.items.length, 1);
     assert.equal(order.items[0].quantity, 1);
-    return pass("Selected a mocked city, branch and locker on mobile. An upstream failure enabled manual locker entry and the COD order persisted it.");
+    return pass("Mobile branch and locker selections, failed lookup and retry, stale results, ambiguous and missing matches, explicit exact-number selection, restored draft, and canonical COD persistence.");
   }
 
   if (id === "CHECKOUT-VALIDATION") {
@@ -902,6 +983,9 @@ export async function runCase(id, browser) {
     assert.equal(await evaluate("document.querySelector('#np-city').getAttribute('aria-describedby')"), "np-city-error");
     await fill("#np-city", "Synthetic");
     await clickLabel("Parcel Locker", ".sf-delivery-options button");
+    await submit();
+    await textIncludes("Select a city from the Nova Poshta list.", "#np-city-error");
+    await clickLabel("Synthetic City");
     await submit();
     await textIncludes("Select a parcel locker", "#np-warehouse-error");
     assert.equal(await evaluate("document.activeElement.id"), "np-warehouse");

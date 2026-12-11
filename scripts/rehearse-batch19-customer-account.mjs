@@ -214,6 +214,7 @@ try {
   await assert.rejects(file(recipientMigration), /FINALQA04_REVIEW_OR_BASELINE_GUARD_MISSING/);
   await file(recipientMigration, ["-c", "SET finalqa04.reviewed_execution='recipient-audit-reviewed'"]);
   await assert.rejects(sql(["-c", 'SET ROLE app_3dkid; SELECT changes FROM public."OrderRecipientCorrection"']), /permission denied/);
+  await assert.rejects(sql(["-c", 'SET ROLE app_3dkid; UPDATE public."OrderRecipientCorrection" SET changes = NULL']), /permission denied/);
   await assert.rejects(sql(["-c", 'SET ROLE app_3dkid; DELETE FROM public."OrderRecipientCorrection"']), /permission denied/);
   const drift = await run(process.execPath, [prisma, "migrate", "diff", "--from-url", ownerUrl, "--to-schema-datamodel", resolve("prisma/schema.prisma"), "--script"]);
   assert.match(drift, /This is an empty migration/);

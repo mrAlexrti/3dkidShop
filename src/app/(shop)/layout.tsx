@@ -1,5 +1,6 @@
 import { Header } from "@/components/layout/header";
 import { Footer } from "@/components/layout/footer";
+import { AccountShell } from "@/components/layout/account-shell";
 import { CartDrawer } from "@/components/cart/cart-drawer";
 import { FavoritesProvider } from "@/components/product/favorite-button";
 import { getCategoryTree } from "@/lib/categories";
@@ -20,7 +21,7 @@ export default async function ShopLayout({ children }: { children: React.ReactNo
       <FavoritesProvider hasCustomerCookie={jar.has(customerCookie("session").name)}>
         <CartSync />
         <Header categories={categories} />
-        <main id="main-content" tabIndex={-1}>{children}</main>
+        <main id="main-content" tabIndex={-1}><AccountShell>{children}</AccountShell></main>
         <Footer categories={categories} content={content} />
       </FavoritesProvider>
       <CartDrawer />

@@ -130,7 +130,7 @@ async function verify() {
         }),
       } },
     });
-    const checkoutData = { customerName: "Size", customerSurname: "QA", customerEmail: "size-editor@example.invalid", customerPhone: "+380000000000", deliveryType: "np_warehouse", npCityName: "QA city", npWarehouseRef: "manual", npWarehouseAddress: "QA delivery point", paymentMethod: "cash_on_delivery" };
+    const checkoutData = { customerName: "Size", customerSurname: "QA", customerEmail: "size-editor@example.invalid", customerPhone: "+380000000000", deliveryType: "np_courier", npCityName: "QA city", npCourierAddress: "QA delivery point", paymentMethod: "cash_on_delivery" };
     const checkAuthoritativePrice = async (variant: CartItem["variant"], expectedPrice: number) => {
       preparedOrder = undefined;
       const item: CartItem = { id: variants.productLineId(product.id, variant?.id), productId: product.id, slug, name: "Untrusted name", image: "/images/placeholder.svg", quantity: 1, price: 0.01, options: { Розмір: "Untrusted size" }, ...(variant ? { variant } : {}) };

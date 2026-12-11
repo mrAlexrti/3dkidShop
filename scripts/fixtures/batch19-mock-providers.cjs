@@ -104,11 +104,26 @@ globalThis.fetch = async (input, init) => {
     }
     if (apiKey !== "ops02-mock-only" || modelName !== "Address") throw new Error("Invalid synthetic Nova Poshta request");
     if (calledMethod === "searchSettlements") {
+      if (methodProperties.CityName === "Дніпро") return Response.json({ success: true, data: [{ Addresses: [{
+        DeliveryCity: "db5c88f0-391c-11dd-90d9-001a92567626", Present: "м. Дніпро, Дніпропетровська обл.",
+      }] }] });
       return methodProperties.CityName === "failure"
         ? Response.json({ success: false, errors: ["Synthetic upstream unavailable"] })
           : Response.json({ success: true, data: [{ Addresses: [recipientFixture && methodProperties.CityName === "Alternate"
             ? { DeliveryCity: "00000000-0000-4000-8000-000000000034", Present: "Alternate City" }
             : { DeliveryCity: "00000000-0000-4000-8000-000000000031", Present: "Synthetic City" }] }] });
+    }
+    if (calledMethod === "getWarehouses" && methodProperties.CityRef === "db5c88f0-391c-11dd-90d9-001a92567626") {
+      const number = methodProperties.FindByString;
+      if (number === "slow") await new Promise(resolve => setTimeout(resolve, 1400));
+      const record = {
+        CityRef: methodProperties.CityRef, Ref: "14e60d67-9082-11ef-98f8-d4f5ef0df2b9", Number: "47081",
+        Description: 'Поштомат "Нова Пошта" №47081: вул. Менахем Мендл Шнеєрсона, 19 (Біля магазину "Продмаркет")',
+        TypeOfWarehouse: "f9316480-5f2d-425d-bc2c-ac7cd29decf0",
+      };
+      const rows = number === "47081" || number === "slow" ? [record] :
+        number === "4708" ? [record, { ...record, Ref: "00000000-0000-4000-8000-000000000041", Number: "47082" }] : [];
+      return Response.json({ success: true, data: methodProperties.Page === 1 ? rows : [] });
     }
       if (calledMethod === "getWarehouses" && (methodProperties.CityRef === "00000000-0000-4000-8000-000000000031" ||
         (recipientFixture && methodProperties.CityRef === "00000000-0000-4000-8000-000000000034"))) {

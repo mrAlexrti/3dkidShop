@@ -134,7 +134,7 @@ try {
       const details = message.params.exceptionDetails;
       browserException = (details.exception?.description ?? details.text).split("\n")[0];
       if (/#418\b|hydrat|did not match/i.test(browserException)) {
-        hydrationErrors.push({ ...browserContext, message: browserException });
+        hydrationErrors.push({ ...browserContext, message: browserException, stack: details.exception?.description?.split("\n").slice(1, 7) });
       }
       record({ event: "exception", hydration: /#418\b|hydrat|did not match/i.test(browserException) });
     }

@@ -138,3 +138,14 @@ The original rows above retain the findings on the deployed baseline. These cand
 | FINAL-QA-FIX-03 regression | Notification functional assertions completed. The candidate's notification journey failed its sign-in hydration guard. The detached Production baseline and separate candidate sign-in scenarios passed. |
 
 [Results and evidence](final-qa-fix-04.md)
+
+## FINAL-QA-FIX-04B
+
+| Scenario | Verification |
+| --- | --- |
+| Verified checkout and outage | Signed city and pickup, both pickup types and payment methods, blocked manual fallback, wrong city/type and tampered labels, stale lookup protection, explicit number selection and session-scoped draft restoration. |
+| Incomplete paid order repair | Synthetic raw Dnipro locker order without refs, corrected canonical destination, eligibility, mocked waybill, active and unresolved claim protection, audit, and payment and ownership preservation. |
+| Sign-in | Passed Ukrainian and English desktop and mobile journeys and the original notification journey with the strict hydration assertion after the account shell correction. |
+| Migration | Checksum-pinned artifact, restricted-role audit permissions, schema parity, and disposable migration and reset rehearsal. Hosted approval remains separate. |
+
+[Delivery verification evidence](final-qa-fix-04.md#final-qa-fix-04b--verified-nova-poshta-checkout-and-repair)
