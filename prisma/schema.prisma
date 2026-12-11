@@ -282,6 +282,9 @@ model Order {
   customerFirstName       String?
   customerLastName        String?
   customerEmail           String?
+  orderContactEmail       String?
+  recipientRevision       Int         @default(0)
+  recipientCorrections    OrderRecipientCorrection[]
   customerId              String?
   customer                User?       @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   claimChallenges         CustomerChallenge[]
@@ -327,6 +330,17 @@ model Order {
   @@index([paymentProvider, paymentNextCheckAt])
   @@index([checkoutAcceptance, createdAt])
   @@index([customerId, createdAt, id])
+}
+
+model OrderRecipientCorrection {
+  id        String   @id
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  adminId   String
+  createdAt DateTime @default(now())
+  changes   Json
+
+  @@index([orderId, createdAt])
 }
 
 model OrderNotification {

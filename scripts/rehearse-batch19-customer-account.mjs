@@ -51,11 +51,18 @@ const env = { ...safeEnv, DATABASE_URL: "postgresql://unused@127.0.0.1:1/unused"
   ADMIN_PASSWORD_HASH: bcrypt.hashSync("isolated-admin-password", "$2a$10$......................"), BATCH19_MAIL_LOG: join(directory, "mail.ndjson"),
   BATCH19_QA_DIRECTORY: directory, BATCH19_QA_MARKER: marker, VERCEL: "", VERCEL_ENV: "" };
 env.PGSSLMODE = "disable";
-if (qaCases.some(id => id.startsWith("DEL-") || id === "UX-15-16" || id === "FINAL-RECONCILIATION" || id === "NOTIFICATION-FINAL")) env.NP_API_KEY = "ops02-mock-only";
+if (qaCases.some(id => id.startsWith("DEL-") || ["UX-15-16", "FINAL-RECONCILIATION", "NOTIFICATION-FINAL", "ADMIN-RECIPIENT"].includes(id))) env.NP_API_KEY = "ops02-mock-only";
 if (qaCases.includes("NOTIFICATION-FINAL")) {
   Object.assign(env, {
     BATCH19_NOTIFICATION_FIXTURE: "1", ONLINE_PAYMENT_MODE: "live", SITE_URL: "https://checkout.example.test",
     TELEGRAM_BOT_TOKEN: "local-mock-only", TELEGRAM_ADMIN_CHAT_ID: "local-mock-only",
+    NP_SENDER_REF: "local-mock-only", NP_CONTACT_SENDER_REF: "local-mock-only", NP_SENDER_CITY_REF: "local-mock-only",
+    NP_SENDER_ADDRESS_REF: "local-mock-only", NP_SENDER_PHONE: "0500000000",
+  });
+}
+if (qaCases.includes("ADMIN-RECIPIENT")) env.BATCH19_RECIPIENT_FIXTURE = "1";
+if (qaCases.includes("ADMIN-RECIPIENT") && !qaCases.includes("NOTIFICATION-FINAL")) {
+  Object.assign(env, {
     NP_SENDER_REF: "local-mock-only", NP_CONTACT_SENDER_REF: "local-mock-only", NP_SENDER_CITY_REF: "local-mock-only",
     NP_SENDER_ADDRESS_REF: "local-mock-only", NP_SENDER_PHONE: "0500000000",
   });
@@ -157,7 +164,7 @@ try {
   // Exercise only the shipment columns already writable in the OPS baseline.
   if (qaCases.includes("FINAL-RECONCILIATION")) await sql(["-c", `GRANT UPDATE ("novaPoshtaStatus","novaPoshtaStatusCode","novaPoshtaDeliveredAt",
     "novaPoshtaCodStatus","novaPoshtaCodStatusCode","novaPoshtaCodAmount","novaPoshtaSyncedAt","novaPoshtaError") ON public."Order" TO app_3dkid`]);
-  if (qaCases.includes("NOTIFICATION-FINAL")) await sql(["-c", `GRANT UPDATE ("novaPoshtaStatus","novaPoshtaStatusCode","novaPoshtaTtn","novaPoshtaTtnRef","novaPoshtaCreatedAt","novaPoshtaError") ON public."Order" TO app_3dkid`]);
+  if (qaCases.some(id => ["NOTIFICATION-FINAL", "ADMIN-RECIPIENT"].includes(id))) await sql(["-c", `GRANT UPDATE ("novaPoshtaStatus","novaPoshtaStatusCode","novaPoshtaTtn","novaPoshtaTtnRef","novaPoshtaCreatedAt","novaPoshtaError") ON public."Order" TO app_3dkid`]);
   // Match the existing Site Content permissions for the isolated admin editor test.
   if (ux07 || favicon) await sql(["-c", 'GRANT INSERT, UPDATE, DELETE ON public."SiteContent" TO app_3dkid']);
   await file("docs/release/batch-1.8.1-filaments.sql", ["-c", "SET batch181.reviewed_execution='filaments-reviewed'"]);
@@ -203,6 +210,11 @@ try {
   assert.equal(await fingerprint(), existingRecords, "Rollback and reapplication preserve existing records");
   await sql(["-c", `DELETE FROM public."Product" WHERE id='ux0910_before_product';
     DELETE FROM public."Category" WHERE id='ux0910_before_category';`]);
+  const recipientMigration = "docs/release/final-qa-fix-04-recipient.sql";
+  await assert.rejects(file(recipientMigration), /FINALQA04_REVIEW_OR_BASELINE_GUARD_MISSING/);
+  await file(recipientMigration, ["-c", "SET finalqa04.reviewed_execution='recipient-audit-reviewed'"]);
+  await assert.rejects(sql(["-c", 'SET ROLE app_3dkid; SELECT changes FROM public."OrderRecipientCorrection"']), /permission denied/);
+  await assert.rejects(sql(["-c", 'SET ROLE app_3dkid; DELETE FROM public."OrderRecipientCorrection"']), /permission denied/);
   const drift = await run(process.execPath, [prisma, "migrate", "diff", "--from-url", ownerUrl, "--to-schema-datamodel", resolve("prisma/schema.prisma"), "--script"]);
   assert.match(drift, /This is an empty migration/);
   if (cartProfile || perfLabel) {

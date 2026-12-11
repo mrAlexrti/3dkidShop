@@ -80,6 +80,20 @@ try {
   let cartReads = 0;
   let favoritesResponses = 0;
   let denyCartRead = false;
+  let mediaResponse = { delay: 0, fail: false };
+  const sampleGif = "47494638396101000100800000000000ffffff21ff0b4e45545343415045322e30030100000021f904000a0000002c000000000100010000020244010021f904000a0000002c00000000010001000002024c01003b";
+  const gifFixtures = { a: Buffer.from(sampleGif, "hex"), b: Buffer.from(sampleGif, "hex") };
+  if (qaCase === "FINAL-GALLERY") {
+    const sharp = (await import("sharp")).default;
+    for (const [letter, width, height] of [["a", 80, 80], ["c", 60, 100], ["d", 100, 60]]) {
+      const frameBytes = width * height * 3;
+      const pixels = Buffer.alloc(frameBytes * 2);
+      pixels.fill(Buffer.from([112, 56, 141]), 0, frameBytes);
+      pixels.fill(Buffer.from([28, 118, 130]), frameBytes);
+      gifFixtures[letter] = await sharp(pixels, { raw: { width, height: height * 2, channels: 3, pageHeight: height } })
+        .gif({ delay: [300, 300], loop: 0 }).toBuffer();
+    }
+  }
   const uploadTraffic = [];
   const record = (entry) => {
     if (!qaRun) return;
@@ -172,12 +186,15 @@ try {
         finishRequest("Fetch.fulfillRequest", { requestId, responseCode: 200,
           responseHeaders: [{ name: "content-type", value: "text/html" }],
           body: Buffer.from("<main><h1>Synthetic hosted payment</h1></main>").toString("base64") });
-      } else if (["UX-17-18", "FINAL-GALLERY"].includes(qaCase) && /^https:\/\/preview\.example\.test\/[ab]\.gif$/.test(url)) {
-        // Two one-pixel frames with different colors, looped, served entirely by the local driver.
-        const gif = Buffer.from("47494638396101000100800000000000ffffff21ff0b4e45545343415045322e30030100000021f904000a0000002c000000000100010000020244010021f904000a0000002c00000000010001000002024c01003b", "hex");
-        finishRequest("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders: [
+      } else if (["UX-17-18", "FINAL-GALLERY"].includes(qaCase) && /^https:\/\/preview\.example\.test\/[abcd]\.gif$/.test(url)) {
+        const gif = gifFixtures[url.at(-5)];
+        const { delay, fail } = mediaResponse;
+        const reply = () => finishRequest("Fetch.fulfillRequest", { requestId, responseCode: fail ? 503 : 200, responseHeaders: [
           { name: "content-type", value: "image/gif" }, { name: "timing-allow-origin", value: origin },
-        ], body: gif.toString("base64") });
+          { name: "cache-control", value: "no-store" },
+        ], body: fail ? "" : gif.toString("base64") });
+        if (delay) setTimeout(reply, delay);
+        else reply();
       } else if (url.startsWith(origin + "/")) finishRequest("Fetch.continueRequest", { requestId });
       else finishRequest("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" });
     }
@@ -1347,7 +1364,8 @@ try {
   if (qaCase) {
     const outcome = await runCase(qaCase, { db, origin, go, viewport, send, evaluate, until, fill, submit, capture,
       textIncludes, path, signIn, signOut, googleSignIn, accountCookie, request, perfSize, currentMail, messageLink, confirm,
-      selectGoogle: identity => { selectedGoogle = identity; badState = false; }, blockCartReads: value => { denyCartRead = value; } });
+      selectGoogle: identity => { selectedGoogle = identity; badState = false; }, blockCartReads: value => { denyCartRead = value; },
+      setMediaResponse: value => { mediaResponse = value; } });
     assert.equal(interceptionFailure, undefined);
     assert.equal(providerFailure, undefined);
     assert.deepEqual(hydrationErrors, []);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { POST } from "../src/app/api/novaposhta/route";
-import { validWarehouseSelection } from "../src/lib/np-selection";
+import { validCitySelection, validWarehouseSelection } from "../src/lib/np-selection";
 import { filterWarehousesByDelivery, NP_LOCKER_TYPE, NP_POSTAL_BRANCH_TYPE, NP_WAREHOUSE_TYPE, warehouseLabel } from "../src/lib/np-warehouse-types";
 import { translations } from "../src/lib/i18n";
 import { sourceModule } from "./source-module";
@@ -58,7 +58,14 @@ const search = (Page: number) => post("getWarehouses", { CityRef: city, FindBySt
 
 async function verify() {
   const cities = await (await post("searchSettlements", { CityName: "Ірпінь" })).json();
-  assert.deepEqual(cities.data[0].Addresses, [{ DeliveryCity: city, Present: "Ірпінь" }]);
+  assert.equal(cities.data[0].Addresses.length, 1);
+  const { DeliveryCity, Present, selection } = cities.data[0].Addresses[0];
+  assert.equal(DeliveryCity, city);
+  assert.equal(Present, "Ірпінь");
+  assert.equal(validCitySelection(city, Present, selection), true);
+  assert.equal(validCitySelection(other, Present, selection), false);
+  assert.equal(validCitySelection(city, "Different label", selection), false);
+  assert.equal(validCitySelection(city, Present, selection, Date.now() + 86_500_000), false);
   const first = await (await search(1)).json();
   assert.equal(first.hasMore, true, "Short mixed page still has more");
   assert.equal(filterWarehousesByDelivery(first.data, "np_parcel_locker").length, 0);

@@ -1,4 +1,4 @@
-export type NPCity = { Ref: string; Description: string };
+export type NPCity = { Ref: string; Description: string; selection?: string };
 export type WarehouseDelivery = "np_warehouse" | "np_parcel_locker";
 export type NPWarehouse = {
   Ref: string; Description: string; Number?: string; CityRef?: string; WarehouseStatus?: string;

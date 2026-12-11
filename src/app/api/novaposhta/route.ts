@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
 import { readServerEnv } from "@/lib/server-env";
-import { issueWarehouseSelection } from "@/lib/np-selection";
+import { issueCitySelection, issueWarehouseSelection } from "@/lib/np-selection";
 import { filterWarehousesByDelivery, isProviderRef, NP_LOCKER_TYPE, NP_POSTAL_BRANCH_TYPE, NP_WAREHOUSE_TYPE, warehouseLabel, type NPWarehouse } from "@/lib/np-warehouse-types";
 
 const NOVA_POSHTA_API_URL = "https://api.novaposhta.ua/v2.0/json/";
@@ -143,7 +143,7 @@ function directoryResult(body: NovaPoshtaRequestBody, rows: unknown[]) {
       if (!group || !Array.isArray((group as { Addresses?: unknown }).Addresses)) throw new Error("NP_CITY_RESPONSE");
       const addresses = (group as { Addresses: { DeliveryCity?: string; Present?: string }[] }).Addresses;
       return { Addresses: addresses.filter(row => isProviderRef(row?.DeliveryCity) && typeof row.Present === "string" && row.Present.trim())
-        .map(({ DeliveryCity, Present }) => ({ DeliveryCity, Present })) };
+        .map(({ DeliveryCity, Present }) => ({ DeliveryCity, Present, selection: issueCitySelection(DeliveryCity!, Present!.trim()) })) };
     });
     return { data };
   }

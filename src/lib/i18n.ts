@@ -175,7 +175,7 @@ export const translations = {
     // Товар
     product: {
       viewImage: "Переглянути зображення",
-      gallery: { animation: "Анімація", openAnimation: "Збільшити анімацію", mediaPosition: "Елемент {current} з {total}", playAnimation: "Відтворити анімацію", pauseAnimation: "Зупинити анімацію", previous: "Попереднє фото", next: "Наступне фото", open: "Збільшити фото", close: "Закрити перегляд фото", zoomIn: "Збільшити масштаб", zoomOut: "Зменшити масштаб", position: "Фото {current} з {total}", hint: "Стрілки — змінити фото, Escape — закрити. Збільшене фото можна прокручувати." },
+      gallery: { animation: "Анімація", openAnimation: "Збільшити анімацію", mediaPosition: "Елемент {current} з {total}", playAnimation: "Відтворити анімацію", pauseAnimation: "Зупинити анімацію", loadingAnimation: "Завантаження анімації", cancelAnimation: "Скасувати завантаження анімації", retryAnimation: "Повторити відтворення анімації", animationFailed: "Не вдалося завантажити анімацію", previous: "Попереднє фото", next: "Наступне фото", open: "Збільшити фото", close: "Закрити перегляд фото", zoomIn: "Збільшити масштаб", zoomOut: "Зменшити масштаб", position: "Фото {current} з {total}", hint: "Стрілки — змінити фото, Escape — закрити. Збільшене фото можна прокручувати." },
       optionLabels: { "Розмір": "Розмір", "Маленький": "Маленький", "Середній": "Середній", "Великий": "Великий" },
       addToCart:       "Додати до кошика",
       characteristics:"Характеристики",
@@ -219,6 +219,15 @@ export const translations = {
       addedToCart:"додано до кошика",
     },
     // Checkout
+    orderRecipient: {
+      customer: "Клієнт", edit: "Редагувати", save: "Зберегти зміни", cancel: "Скасувати",
+      saved: "Дані отримувача збережено.", error: "Не вдалося зберегти дані отримувача.",
+      locked: "Це замовлення більше не можна редагувати.",
+      changed: "Замовлення змінилося. Оновіть сторінку перед повторним редагуванням.",
+      deliveryLocked: "Зміна доставки недоступна для цього замовлення.",
+      email: "Контактний email замовлення", emailHint: "Адреса сповіщень і доступ до замовлення залишаються без змін.",
+      method: "Спосіб доставки",
+    },
     checkout: {
       title:       "Оформлення замовлення",
       yourOrder:   "Ваше замовлення",
@@ -698,7 +707,7 @@ export const translations = {
     },
     product: {
       viewImage: "View image",
-      gallery: { animation: "Animation", openAnimation: "Enlarge animation", mediaPosition: "Item {current} of {total}", playAnimation: "Play animation", pauseAnimation: "Stop animation", previous: "Previous photo", next: "Next photo", open: "Enlarge photo", close: "Close photo viewer", zoomIn: "Zoom in", zoomOut: "Zoom out", position: "Photo {current} of {total}", hint: "Arrow keys change photos; Escape closes. Scroll or pan a zoomed photo." },
+      gallery: { animation: "Animation", openAnimation: "Enlarge animation", mediaPosition: "Item {current} of {total}", playAnimation: "Play animation", pauseAnimation: "Stop animation", loadingAnimation: "Loading animation", cancelAnimation: "Cancel animation loading", retryAnimation: "Retry animation", animationFailed: "Animation could not load", previous: "Previous photo", next: "Next photo", open: "Enlarge photo", close: "Close photo viewer", zoomIn: "Zoom in", zoomOut: "Zoom out", position: "Photo {current} of {total}", hint: "Arrow keys change photos; Escape closes. Scroll or pan a zoomed photo." },
       optionLabels: { "Розмір": "Size", "Маленький": "Small", "Середній": "Medium", "Великий": "Large" },
       addToCart:       "Add to Cart",
       characteristics: "Specifications",
@@ -730,6 +739,15 @@ export const translations = {
       decrease: "Decrease quantity", increase: "Increase quantity", remove: "Remove item", close: "Close cart",
       checkout:   "Proceed to Checkout",
       addedToCart:"added to cart",
+    },
+    orderRecipient: {
+      customer: "Customer", edit: "Edit", save: "Save changes", cancel: "Cancel",
+      saved: "Recipient details saved.", error: "Could not save recipient details.",
+      locked: "This order can no longer be edited.",
+      changed: "This order has changed. Refresh the page before editing again.",
+      deliveryLocked: "Delivery changes are unavailable for this order.",
+      email: "Order contact email", emailHint: "Changes leave order access and the notification address unchanged.",
+      method: "Delivery method",
     },
     checkout: {
       title:       "Checkout",

@@ -85,8 +85,8 @@ export function useCitySearch() {
       modelName: "Address", calledMethod: "searchSettlements",
       methodProperties: { CityName: query, Limit: 12, Page: 1 },
     }, (data) => {
-      const addresses = (data as { Addresses: { DeliveryCity: string; Present: string }[] }[]).flatMap(group => group.Addresses);
-      return addresses.map((address) => ({ Ref: address.DeliveryCity, Description: address.Present }));
+      const addresses = (data as { Addresses: { DeliveryCity: string; Present: string; selection?: string }[] }[]).flatMap(group => group.Addresses);
+      return addresses.map((address) => ({ Ref: address.DeliveryCity, Description: address.Present, selection: address.selection }));
     });
   } };
 }

@@ -23,7 +23,7 @@ export default async function CustomerOrderDetails({ params }: { params: Promise
     where: { id, ...ownedOrders(customer.id) },
     select: { number: true, createdAt: true, total: true, status: true, paymentMethod: true, paymentProvider: true, paymentStatus: true, paidAt: true,
       deliveryMethod: true, shippingAddress: true, novaPoshtaCity: true, novaPoshtaBranch: true, novaPoshtaTtn: true, novaPoshtaStatus: true,
-      novaPoshtaStatusCode: true, novaPoshtaDeliveredAt: true, customerName: true, customerPhone: true, customerEmail: true,
+      novaPoshtaStatusCode: true, novaPoshtaDeliveredAt: true, customerName: true, customerPhone: true, customerEmail: true, orderContactEmail: true,
       items: { orderBy: { id: "asc" }, select: { id: true, productName: true, productImageUrl: true, quantity: true, price: true, optionsJson: true,
         product: { select: { images: { where: { colorValueId: null }, orderBy: [{ order: "asc" }, { id: "asc" }], take: 1, select: { url: true } } } } } } },
   });
@@ -58,7 +58,7 @@ export default async function CustomerOrderDetails({ params }: { params: Promise
     </AccountPanel>
     <AccountPanel title={t.orderSummary} mark={<Truck size={22} />}>
       <dl className="ac-detail-meta">
-        <div><dt>{t.recipient}</dt><dd>{order.customerName}<br />{order.customerPhone}{order.customerEmail && <><br />{order.customerEmail}</>}</dd></div>
+        <div><dt>{t.recipient}</dt><dd>{order.customerName}<br />{order.customerPhone}{(order.orderContactEmail ?? order.customerEmail) && <><br />{order.orderContactEmail ?? order.customerEmail}</>}</dd></div>
         <div><dt>{checkout.payment.title}</dt><dd>{method && <>{paymentLabels[method]}<br /></>}{labels.payment}</dd></div>
         <div><dt>{checkout.delivery.title}</dt><dd>{delivery && <>{deliveryLabels[delivery]}<br /></>}
           {deliveryAddress}<br />{labels.delivery}</dd></div>

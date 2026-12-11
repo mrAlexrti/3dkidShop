@@ -59,7 +59,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const claim = await prisma.order.updateMany({
     where: {
       id: order.id, novaPoshtaTtn: null, novaPoshtaError: order.novaPoshtaError,
-      status: order.status, checkoutAcceptance: order.checkoutAcceptance,
+      status: order.status, checkoutAcceptance: order.checkoutAcceptance, recipientRevision: order.recipientRevision,
       paymentProvider: order.paymentProvider, paymentStatus: order.paymentStatus, paidAt: order.paidAt,
       novaPoshtaCityRef: order.novaPoshtaCityRef, novaPoshtaBranchRef: order.novaPoshtaBranchRef,
     },

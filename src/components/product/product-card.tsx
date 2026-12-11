@@ -3,7 +3,7 @@
 import { ProductImage as Image } from "@/components/product/product-image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight, Pause, Play, ShoppingBag } from "lucide-react";
+import { ChevronLeft, ChevronRight, ShoppingBag } from "lucide-react";
 import { formatPrice } from "@/lib/utils";
 import { useCartStore } from "@/store/cart-store";
 import { useLangStore } from "@/store/lang-store";
@@ -15,6 +15,7 @@ import { cartAfterAddition } from "@/lib/cart-items";
 import { MAX_PRODUCT_IMAGES, photoPosition, swipeDirection, type ProductPhoto } from "@/lib/gallery";
 import { useMobileCardAnimation } from "./use-mobile-card-animation";
 import { FavoriteButton } from "./favorite-button";
+import { AnimationControl, AnimationImage, useAnimationPlayback } from "./animation-playback";
 
 const animationQuery = "(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)";
 function subscribeAnimationPreference(callback: () => void) {
@@ -55,8 +56,7 @@ export function ProductCard({ id, slug, name, nameEn, price, oldPrice, image, im
   const animationAllowed = useSyncExternalStore(subscribeAnimationPreference, canAnimate, staticOnServer);
   const [pointed, setPointed] = useState(false);
   const [focused, setFocused] = useState(false);
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+  const [autoStopped, setAutoStopped] = useState(false);
   const [index, setIndex] = useState(0); const [browsing, setBrowsing] = useState(false);
   const visual = useRef<HTMLDivElement>(null);
   const [requestedAnimation, setRequestedAnimation] = useState<string | null>(null);
@@ -70,23 +70,25 @@ export function ProductCard({ id, slug, name, nameEn, price, oldPrice, image, im
   }
   const parsedGif = httpMediaUrl.safeParse(hoverGifUrl);
   const gifUrl = parsedGif.success ? parsedGif.data : null;
-  const mobileAnimation = useMobileCardAnimation(visual, Boolean(gifUrl && failedUrl !== gifUrl));
-  const playing = gifUrl !== null && requestedAnimation === gifUrl;
-  const showGif = active === 0 && ((animationAllowed && !browsing && (pointed || focused)) || (mobileAnimation && playing)) && gifUrl && failedUrl !== gifUrl;
+  const mobileAnimation = useMobileCardAnimation(visual, Boolean(gifUrl));
+  const autoAnimation = animationAllowed && !browsing && (pointed || focused);
+  const requested = active === 0 && ((autoAnimation && !autoStopped) || (mobileAnimation && requestedAnimation === gifUrl));
+  const playback = useAnimationPlayback(requested ? gifUrl : null);
+  const showControl = active === 0 && Boolean(gifUrl) && (mobileAnimation ||
+    (autoAnimation && (autoStopped || playback.state === "loading" || playback.state === "failed")));
   const interaction = {
     onPointerEnter: (event: React.PointerEvent<HTMLElement>) => setPointed(event.pointerType === "mouse"),
-    onPointerLeave: () => { setPointed(false); setBrowsing(false); },
+    onPointerLeave: () => { setPointed(false); setBrowsing(false); if (!focused) setAutoStopped(false); },
     onFocusCapture: (event: React.FocusEvent<HTMLElement>) => setFocused(event.target.matches(":focus-visible")),
     onBlurCapture: (event: React.FocusEvent<HTMLElement>) => {
-      if (!event.currentTarget.contains(event.relatedTarget)) { setFocused(false); setBrowsing(false); }
+      if (!event.currentTarget.contains(event.relatedTarget)) { setFocused(false); setBrowsing(false); if (!pointed) setAutoStopped(false); }
     },
   };
-  // The semantic static image stays mounted underneath; no GIF src exists before interaction.
-  const animatedOverlay = showGif ? (
-    <Image src={gifUrl} alt="" aria-hidden="true" fill unoptimized
-      className={`pointer-events-none object-cover ${loadedUrl === gifUrl ? "opacity-100" : "opacity-0"}`}
-      onLoad={() => setLoadedUrl(gifUrl)} onError={() => setFailedUrl(gifUrl)} />
-  ) : null;
+  function togglePlayback() {
+    if (playback.state === "failed") { playback.retry(); return; }
+    if (autoAnimation) setAutoStopped(requested);
+    else setRequestedAnimation(requested ? null : gifUrl);
+  }
 
   const handleQuickAdd = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -123,16 +125,14 @@ export function ProductCard({ id, slug, name, nameEn, price, oldPrice, image, im
             suppressClickUntil.current = Date.now() + 500;
           }
         }} onClick={(event) => { if (event.detail !== 0 && Date.now() < suppressClickUntil.current) { event.preventDefault(); event.stopPropagation(); } }}>
-        <Image src={photos[active].url} alt={photos[active].alt || localizedName} draggable={false} fill sizes="(max-width: 680px) 44vw, (max-width: 980px) 42vw, 260px" className="object-cover" />
-        {animatedOverlay}
+        <Image src={photos[active].url} alt={photos[active].alt || localizedName} draggable={false} fill sizes="(max-width: 680px) 44vw, (max-width: 980px) 42vw, 260px" className={`object-cover ${playback.state === "playing" ? "invisible" : ""}`} />
+        {gifUrl && <AnimationImage source={gifUrl} playback={playback} fit="object-cover" />}
         {isNew && <span className="absolute left-2 top-2 rounded-full bg-pink-700 px-3 py-1 text-xs font-semibold text-white">{t.common.new}</span>}
       </Link>
       <FavoriteButton productId={id} productName={localizedName} className="sf-card-favorite absolute right-1 top-1 z-10" />
-      {mobileAnimation && active === 0 && gifUrl !== failedUrl && <button
-        type="button" className="absolute bottom-1 right-1 z-10 grid h-11 w-11 place-items-center rounded-full focus-visible:outline focus-visible:outline-pink-700"
-        aria-label={`${playing ? text.pauseAnimation : text.playAnimation}: ${localizedName}`} onClick={() => setRequestedAnimation(playing ? null : gifUrl)}>
-        <span className={controlFace}>{playing ? <Pause size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}</span>
-      </button>}
+      {showControl && <AnimationControl
+        className="absolute bottom-1 right-1 z-10 grid h-11 w-11 place-items-center rounded-full focus-visible:outline focus-visible:outline-pink-700"
+        name={localizedName} state={playback.state} onClick={togglePlayback} />}
       {photos.length > 1 && <>
         <button type="button" className={`${arrowTarget} left-0`} aria-label={`${text.previous}: ${localizedName}`}
           onClick={(event) => { event.preventDefault(); event.stopPropagation(); changePhoto(-1); }}><span className={controlFace}><ChevronLeft size={16} aria-hidden="true" /></span></button>

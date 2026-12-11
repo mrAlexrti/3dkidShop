@@ -127,3 +127,14 @@ The original rows above retain the findings on the deployed baseline. These cand
 | FQA-NOT-01/02/03/04 on the incident baseline | FAIL — operator reported | Missing comment in admin and Telegram, stale statuses and work action, and initial Telegram around eight minutes after payment. [Local investigation](final-qa-fix-03.md) |
 | FQA-NOT-01/02/03/04/05 candidate | PASS — newly executed, isolated | Edge run `292a6ade-b742-4998-8036-753aa2c035b1`, restricted-role checks and focused source fixtures. The historical order's missing comment and exact dispatch cause remain unconfirmed. [Implementation and run evidence](final-qa-fix-03.md) |
 | Paid/COD Telegram and email delivery, payment settlement, refund, COD collection/remittance, fiscal acceptance | MANUAL REQUIRED | Continue the controlled operator sequence after a separately approved release. [Operator checklist](final-qa-operator-checklist.md) |
+
+## FINAL-QA-FIX-04
+
+| Scenario | Verification |
+| --- | --- |
+| ADMIN-01 | Targeted restricted-role order edit, claim exclusion, audit and mocked waybill request. The additive migration requires separate release authorization. |
+| GIF-PERF-01 | Targeted Edge recovery and activation checks. The original GIF remains transfer-bound under throttling. Animated WebP was measured locally. |
+| GIF-UX-01 | Targeted Edge gallery and fullscreen checks at 360, 390, 430 and 1280 CSS pixels, with portrait, square and landscape fixtures. |
+| FINAL-QA-FIX-03 regression | Notification functional assertions completed. The candidate's notification journey failed its sign-in hydration guard. The detached Production baseline and separate candidate sign-in scenarios passed. |
+
+[Results and evidence](final-qa-fix-04.md)

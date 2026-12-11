@@ -22,6 +22,8 @@ import { translations } from "@/lib/i18n";
 import { statusLabels } from "@/lib/status";
 import { formatOrderReference } from "@/lib/order-reference";
 import { formatManagerDateTime } from "@/lib/date-time";
+import { OrderRecipientEditor } from "@/components/admin/order-recipient-editor";
+import { canEditOrderRecipient, orderContactEmail } from "@/lib/order-recipient";
 
 function safeOptionLabel(optionsJson: string | null) {
   return orderSizeLabel(optionsJson) || "—";
@@ -39,6 +41,8 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
   const { id } = await params;
   const locale = await getLocale();
   const statusCopy = translations[locale].statuses;
+  const copy = translations[locale].orderRecipient;
+  const contact = translations[locale].checkout.contact;
   const order = await prisma.order.findUnique({
     where: { id },
     include: { items: true },
@@ -49,6 +53,8 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
   const needsWaybillReview = order.novaPoshtaError === NP_WAYBILL_REVIEW;
   const hasPickupRefs = isProviderRef(order.novaPoshtaCityRef) && isProviderRef(order.novaPoshtaBranchRef);
   const pickupDelivery = order.deliveryMethod === "np_warehouse" || order.deliveryMethod === "np_parcel_locker";
+  const [legacyFirstName, ...legacyLastName] = order.customerName.trim().split(/\s+/);
+  const email = orderContactEmail(order);
   const canCreateTtn = pickupDelivery && hasPickupRefs && !order.novaPoshtaTtn && !needsWaybillReview &&
     order.status !== "CANCELLED" && (!order.paymentProvider || (order.paymentStatus === "PAID" && !!order.paidAt));
   const trackingUrl = order.novaPoshtaTtn
@@ -114,11 +120,17 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
 
         <div className="min-w-0 space-y-6 [overflow-wrap:anywhere]">
           <div className="glass rounded-xl2 p-4 shadow-soft sm:p-6">
-            <h2 className="mb-4 font-display text-lg">Клієнт</h2>
+            {canEditOrderRecipient(order) ? <OrderRecipientEditor id={order.id} revision={order.recipientRevision} locale={locale}
+              firstName={order.customerFirstName ?? legacyFirstName} lastName={order.customerLastName ?? legacyLastName.join(" ")}
+              phone={order.customerPhone} email={email} pickup={pickupDelivery && order.shippingCost.isZero() && order.total.equals(order.subtotal) ? {
+                method: order.deliveryMethod as "np_warehouse" | "np_parcel_locker",
+                city: order.novaPoshtaCity ?? order.city, cityRef: order.novaPoshtaCityRef ?? "",
+                branch: order.novaPoshtaBranch ?? "", branchRef: order.novaPoshtaBranchRef ?? "",
+              } : null} /> : <h2 className="mb-4 font-display text-lg">{copy.customer}</h2>}
             <dl className="space-y-2 text-sm">
-              <div><dt className="text-ink/50">Ім&apos;я</dt><dd>{order.customerName}</dd></div>
-              <div><dt className="text-ink/50">Email</dt><dd>{order.customerEmail ?? "—"}</dd></div>
-              <div><dt className="text-ink/50">Телефон</dt><dd>{order.customerPhone}</dd></div>
+              <div><dt className="text-ink/50">{contact.name}</dt><dd>{order.customerName}</dd></div>
+              <div><dt className="text-ink/50">{copy.email}</dt><dd>{email || "—"}</dd></div>
+              <div><dt className="text-ink/50">{contact.phone}</dt><dd>{order.customerPhone}</dd></div>
               <div><dt className="text-ink/50">Адреса</dt><dd>{order.shippingAddress}, {order.city}, {order.postalCode}</dd></div>
               <div><dt className="text-ink/50">Оплата</dt><dd>{order.paymentMethod}</dd></div>
               {order.comment && <div><dt className="text-ink/50">{translations[locale].checkout.comment}</dt><dd className="whitespace-pre-wrap">{order.comment}</dd></div>}

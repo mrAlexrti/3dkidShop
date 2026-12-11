@@ -128,6 +128,7 @@ add("focused", "catalog", [
   ["NOTIFICATION-FINAL", "FINAL-QA-FIX-03", "Submit all checkout paths and verify immediate and delayed notification delivery against intercepted providers."],
 ]);
 add("focused", "admin", [
+  ["ADMIN-RECIPIENT", "FINAL-QA-FIX-04", "Verify bilingual recipient corrections, authorization, restricted audit storage and the mocked waybill claim."],
   ["ADMIN-FILTER", "QA-09/10", "Localize date field constraints and preserve the payment filters' server-side date range validation."],
   ["FINAL-RECONCILIATION", "FINAL-QA-FIX-01", "Reconcile a stored synthetic invoice and waybill from the bilingual order details using the restricted runtime role."],
 ]);

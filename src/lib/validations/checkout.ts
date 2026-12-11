@@ -4,14 +4,19 @@ import { validPhone } from "@/lib/customer/form-validation";
 
 export const CHECKOUT_COMMENT_LIMIT = 800;
 
-export function getCheckoutSchema(locale: Locale = "ua") {
+export function getCheckoutContactSchema(locale: Locale = "ua") {
   const message = translations[locale].checkout.validation;
   return z.object({
-  customerName: z.string({ error: message.name }).trim().min(2, message.name),
-  customerSurname: z.string({ error: message.surname }).trim().min(2, message.surname),
-  customerEmail: z.string({ error: message.email }).trim().max(254, message.email).refine((value) => !value || z.string().email().safeParse(value).success, message.email).optional(),
-  customerPhone: z.string({ error: message.phone }).trim().refine(validPhone, message.phone),
+    customerName: z.string({ error: message.name }).trim().min(2, message.name),
+    customerSurname: z.string({ error: message.surname }).trim().min(2, message.surname),
+    customerEmail: z.string({ error: message.email }).trim().max(254, message.email).refine((value) => !value || z.string().email().safeParse(value).success, message.email).optional(),
+    customerPhone: z.string({ error: message.phone }).trim().refine(validPhone, message.phone),
+  });
+}
 
+export function getCheckoutSchema(locale: Locale = "ua") {
+  const message = translations[locale].checkout.validation;
+  return getCheckoutContactSchema(locale).extend({
   deliveryType: z.enum(["np_warehouse", "np_parcel_locker", "np_courier"], { error: message.deliveryType }),
 
   npCityRef: z.string().optional(),

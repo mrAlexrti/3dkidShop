@@ -15,6 +15,7 @@ const tokenUrl = "https://oauth2.googleapis.com/token";
 const jwks = "https://www.googleapis.com/oauth2/v3/certs";
 const original = globalThis.fetch;
 const notificationFixture = process.env.BATCH19_NOTIFICATION_FIXTURE === "1";
+const recipientFixture = process.env.BATCH19_RECIPIENT_FIXTURE === "1";
 const fixturePath = name => join(process.env.BATCH19_QA_DIRECTORY, name);
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
 // The Blob SDK has its own Undici fetch. Restrict that transport too.
@@ -88,8 +89,11 @@ globalThis.fetch = async (input, init) => {
   }
   if (url === "https://api.novaposhta.ua/v2.0/json/" && process.env.NP_API_KEY === "ops02-mock-only") {
     const { apiKey, modelName, calledMethod, methodProperties } = JSON.parse(init?.body ?? await input.text());
-    if (notificationFixture && apiKey === "ops02-mock-only" && modelName === "InternetDocument" && calledMethod === "save") {
-      appendFileSync(fixturePath("waybills.ndjson"), "{}\n");
+    if ((notificationFixture || recipientFixture) && apiKey === "ops02-mock-only" && modelName === "InternetDocument" && calledMethod === "save") {
+      if (recipientFixture && methodProperties.RecipientName === "Corrected Recipient") {
+        appendFileSync(fixturePath("recipient-waybill.json"), JSON.stringify(methodProperties));
+        await new Promise(resolve => setTimeout(resolve, 1500));
+      } else appendFileSync(fixturePath("waybills.ndjson"), "{}\n");
       return Response.json({ success: true, data: [{ IntDocNumber: "99000000000003", Ref: "00000000-0000-4000-8000-000000000099" }] });
     }
     if (modelName === "TrackingDocument" && calledMethod === "getStatusDocuments" && apiKey === "ops02-mock-only" &&
@@ -102,9 +106,12 @@ globalThis.fetch = async (input, init) => {
     if (calledMethod === "searchSettlements") {
       return methodProperties.CityName === "failure"
         ? Response.json({ success: false, errors: ["Synthetic upstream unavailable"] })
-        : Response.json({ success: true, data: [{ Addresses: [{ DeliveryCity: "00000000-0000-4000-8000-000000000031", Present: "Synthetic City" }] }] });
+          : Response.json({ success: true, data: [{ Addresses: [recipientFixture && methodProperties.CityName === "Alternate"
+            ? { DeliveryCity: "00000000-0000-4000-8000-000000000034", Present: "Alternate City" }
+            : { DeliveryCity: "00000000-0000-4000-8000-000000000031", Present: "Synthetic City" }] }] });
     }
-    if (calledMethod === "getWarehouses" && methodProperties.CityRef === "00000000-0000-4000-8000-000000000031") {
+      if (calledMethod === "getWarehouses" && (methodProperties.CityRef === "00000000-0000-4000-8000-000000000031" ||
+        (recipientFixture && methodProperties.CityRef === "00000000-0000-4000-8000-000000000034"))) {
       if (methodProperties.FindByString === "failure") return Response.json({ success: false, errors: ["Synthetic warehouse failure"] });
       const street = methodProperties.FindByString === "Василя Стуса";
       if (methodProperties.Page > (street ? 2 : 1)) return Response.json({ success: true, data: [] });

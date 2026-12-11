@@ -467,6 +467,165 @@ export async function runCase(id, browser) {
     return pass("Authenticated bilingual admin controls used only stored references and fixture lookup methods. Full refund and exact COD changed confirmed collections once, delivered and mismatched COD did not, and repeats preserved history.");
   }
 
+  if (id === "ADMIN-RECIPIENT") {
+    const recipientInput = name => `#admin-content input[name="${name}"]`;
+    const adminClick = label => clickLabel(label, "#admin-content button");
+    const owner = await auth("original");
+    const customerBefore = await db.user.findUniqueOrThrow({ where: { id: owner.id } });
+    const originalCookie = await accountCookie();
+    const correctedEmail = "corrected-contact@example.test";
+    const fixture = await db.order.create({ data: {
+      number: "4004", checkoutAcceptance: "ACCEPTED", acceptedAt: new Date(), status: "PROCESSING",
+      customerName: "Wrong Recipient", customerFirstName: "Wrong", customerLastName: "Recipient",
+      customerPhone: "0500000000", customerEmail: owner.email, customerId: owner.id,
+      deliveryMethod: "np_warehouse", city: "Synthetic City", postalCode: "00000000-0000-4000-8000-000000000032",
+      novaPoshtaCity: "Synthetic City", novaPoshtaCityRef: "00000000-0000-4000-8000-000000000031",
+      novaPoshtaBranch: "Original Branch", novaPoshtaBranchRef: "00000000-0000-4000-8000-000000000032",
+      shippingAddress: "Original Branch", paymentMethod: "Оплата карткою онлайн", paymentProvider: "mono",
+      paymentStatus: "PAID", paidAt: new Date(), paymentInvoiceId: "qa-recipient-invoice",
+      subtotal: 100, total: 100, comment: "Existing synthetic order comment",
+    } });
+    const getOrder = () => db.order.findUniqueOrThrow({ where: { id: fixture.id } });
+    const history = () => db.orderRecipientCorrection.findMany({ where: { orderId: fixture.id }, orderBy: { createdAt: "asc" } });
+    const page = "/admin/orders/" + fixture.id;
+    const orderPath = "/account/orders/" + fixture.id;
+    await go(page, "/login");
+    await localized(390, "ua");
+    await admin();
+    await go(page);
+    await adminClick("Редагувати");
+    assert.equal(await read(recipientInput("customerName"), "value"), "Wrong");
+    await fill(recipientInput("customerName"), "Discarded");
+    await adminClick("Скасувати");
+    assert.equal((await getOrder()).customerName, fixture.customerName);
+    await adminClick("Редагувати");
+    await fill(recipientInput("customerEmail"), "invalid");
+    await adminClick("Зберегти зміни");
+    await textIncludes("Введіть коректний email", "#admin-content form [role=alert]");
+    await fill(recipientInput("customerEmail"), correctedEmail);
+    await fill(recipientInput("customerName"), "Corrected");
+    await fill(recipientInput("customerSurname"), "Recipient");
+    await fill(recipientInput("customerPhone"), "123");
+    await adminClick("Зберегти зміни");
+    await textIncludes("Введіть коректний номер телефону", "#admin-content form [role=alert]");
+    await fill(recipientInput("customerPhone"), "+380501112222");
+    const city = '#admin-content input[placeholder="Почніть вводити місто..."]';
+    const branch = '#admin-content input[placeholder="Адреса або номер відділення…"]';
+    await fill(city, "Alternate");
+    assert.equal(await read(branch, "value"), "");
+    assert.equal(await read(branch, "disabled"), true);
+    await adminClick("Alternate City");
+    await fill(branch, "Branch");
+    await adminClick("Synthetic Branch");
+    await adminClick("Зберегти зміни");
+    await textIncludes("Дані отримувача збережено.", "#admin-content [role=status]");
+    const branchSaved = await getOrder();
+    assert.equal(branchSaved.recipientRevision, 1);
+    assert.equal(branchSaved.novaPoshtaCity, "Alternate City");
+    assert.equal(branchSaved.novaPoshtaBranch, "Synthetic Branch");
+    await adminClick("Редагувати");
+    await fill(recipientInput("customerName"), "Unauthorized");
+    const { cookies } = await send("Network.getCookies", { urls: [origin] });
+    const adminCookie = cookies.find(cookie => cookie.name.endsWith("authjs.session-token"));
+    assert.ok(adminCookie);
+    await send("Network.deleteCookies", { name: adminCookie.name, url: origin });
+    await adminClick("Зберегти зміни");
+    await until(() => evaluate("location.pathname === '/login' || !!document.querySelector('#admin-content form [role=alert]')"), "unauthenticated save refused");
+    assert.equal((await getOrder()).recipientRevision, 1);
+    await admin();
+    await localized(1280, "en");
+    await go(page);
+    await textIncludes("Corrected Recipient", "#admin-content");
+    await textIncludes(correctedEmail, "#admin-content");
+    await clickLabel("Edit", "#admin-content button");
+    assert.equal(await read(recipientInput("customerPhone"), "value"), "+380501112222");
+    await evaluate(`(() => {
+      const select = document.querySelector("#admin-content form select");
+      select.value = "np_parcel_locker";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    const locker = '#admin-content input[placeholder="Parcel locker address or number…"]';
+    assert.equal(await read(locker, "value"), "");
+    await fill(locker, "Locker");
+    await adminClick("Synthetic Locker");
+    await adminClick("Save changes");
+    await textIncludes("Recipient details saved.", "#admin-content [role=status]");
+    const saved = await getOrder();
+    assert.equal(saved.deliveryMethod, "np_parcel_locker");
+    assert.equal(saved.novaPoshtaBranch, "Synthetic Locker");
+    assert.equal(saved.postalCode, saved.novaPoshtaBranchRef);
+    assert.equal(saved.orderContactEmail, correctedEmail);
+    for (const key of ["number", "customerEmail", "customerId", "paymentMethod", "paymentStatus", "paymentInvoiceId", "paidAt",
+      "shippingCost", "subtotal", "total", "comment"]) assert.deepEqual(saved[key], fixture[key]);
+    assert.deepEqual(await db.user.findUniqueOrThrow({ where: { id: owner.id } }), customerBefore);
+    assert.equal((await request(orderPath, originalCookie)).status, 200);
+    const denied = await request(orderPath);
+    assert.match(denied.headers.get("location") ?? await denied.text(), /account\/sign-in/);
+    const corrections = await history();
+    assert.equal(corrections.length, 2);
+    assert.equal(corrections[0].adminId, "admin");
+    assert.deepEqual(corrections[0].changes.customerName, { before: "Wrong Recipient", after: "Corrected Recipient" });
+    assert.deepEqual(corrections[0].changes.orderContactEmail, { before: owner.email, after: correctedEmail });
+    assert.deepEqual(corrections[1].changes.deliveryMethod, { before: "np_warehouse", after: "np_parcel_locker" });
+
+    // Send an already loaded form against each terminal state. The UI snapshot is stale by design.
+    for (const state of [{ status: "COMPLETED" }, { status: "CANCELLED" }, { novaPoshtaError: "NP_WAYBILL_REVIEW" },
+      { novaPoshtaTtn: "99000000000004" }, { recipientRevision: 3 }]) {
+      await go(page);
+      await adminClick("Edit");
+      await fill(recipientInput("customerName"), "Stale");
+      await db.order.update({ where: { id: fixture.id }, data: state });
+      await adminClick("Save changes");
+      await textIncludes(state.recipientRevision ? "This order has changed." : "This order can no longer be edited.", "#admin-content form [role=alert]");
+      await db.order.update({ where: { id: fixture.id }, data: { status: "PROCESSING", novaPoshtaError: null, novaPoshtaTtn: null, recipientRevision: 2 } });
+    }
+    await go(page);
+    await adminClick("Edit");
+    await fill(recipientInput("customerName"), "Racing");
+    const waybillPath = "/api/admin/orders/" + fixture.id + "/create-ttn";
+    await evaluate(`void (window.recipientWaybill = fetch(${JSON.stringify(waybillPath)}, { method: "POST" }).then(r => r.status))`);
+    await until(async () => (await getOrder()).novaPoshtaError === "NP_WAYBILL_REVIEW", "waybill claim persisted");
+    await adminClick("Save changes");
+    await textIncludes("This order can no longer be edited.", "#admin-content form [role=alert]");
+    assert.equal(await evaluate("window.recipientWaybill"), 200);
+    const sent = JSON.parse(readFileSync(join(process.env.BATCH19_QA_DIRECTORY, "recipient-waybill.json"), "utf8"));
+    assert.equal(sent.RecipientName, "Corrected Recipient");
+    assert.equal(sent.RecipientsPhone, "380501112222");
+    assert.equal(sent.CityRecipient, saved.novaPoshtaCityRef);
+    assert.equal(sent.RecipientAddress, saved.novaPoshtaBranchRef);
+    assert.equal(sent.Cost, "100.00");
+    assert.equal((await history()).length, 2);
+    assert.equal((await getOrder()).customerName, saved.customerName);
+    const guest = await db.order.create({ data: {
+      number: "4005", checkoutAcceptance: "ACCEPTED", acceptedAt: new Date(), customerName: "Guest Fixture",
+      customerEmail: owner.email, orderContactEmail: correctedEmail, customerPhone: "0500000099",
+      shippingAddress: "Guest fixture address", city: "Synthetic City", postalCode: "99", paymentMethod: "COD",
+      subtotal: 10, total: 10,
+    } });
+    const correctedContact = await createCustomer("corrected-contact");
+    await db.user.update({ where: { id: correctedContact.id }, data: { email: correctedEmail } });
+    await browser.signOut();
+    await signIn(correctedEmail, password);
+    await go("/account/orders");
+    const beforeClaim = browser.currentMail().length;
+    await fill(input("number"), guest.number);
+    await submit("main form:has(input[name=number])");
+    await textIncludes("you’ll receive an email", "main");
+    assert.equal(await db.customerChallenge.count({ where: { orderId: guest.id } }), 0);
+    const privateOrder = await request(orderPath, await accountCookie());
+    const privateHtml = await privateOrder.text();
+    assert.ok(privateOrder.status === 404 || (privateOrder.status === 200 && privateHtml.includes("NEXT_HTTP_ERROR_FALLBACK;404")));
+    assert.doesNotMatch(privateHtml, /Corrected Recipient|Existing synthetic order comment/);
+    await browser.signOut();
+    await signIn(owner.email, password);
+    await go("/account/orders");
+    await fill(input("number"), guest.number);
+    await submit("main form:has(input[name=number])");
+    await browser.messageLink("claim", beforeClaim);
+    assert.deepEqual(browser.currentMail().slice(beforeClaim).map(mail => mail.to), [owner.email]);
+    return pass("Bilingual paid-order corrections, cancellation and validation, both pickup types, authenticated writes, contact email claim isolation, current waybill snapshot, blocked races and append-only audit.");
+  }
+
   if (id === "NOTIFICATION-FINAL") {
     const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
     const put = (name, value) => writeFileSync(join(process.env.BATCH19_QA_DIRECTORY, name), value);
@@ -858,11 +1017,15 @@ export async function runCase(id, browser) {
       assert.equal(await absent(), true);
       await click(byAria(gallery, play));
       await loaded(gallery);
-      if (width === 390) await browser.capture("final-qa-fix-02", "gallery-en-390", gallery);
+      if (width === 390) await browser.capture("final-qa-fix-04", "gallery-en-390", gallery);
+      await evaluate(`window.activeGif = document.querySelector(${JSON.stringify(gifImage)}); void 0`);
+      const beforeFullscreen = await resourceCount();
       await click(gallery + " button[aria-haspopup]");
       await loaded(dialog);
+      assert.equal(await evaluate(`window.activeGif === document.querySelector(${JSON.stringify(dialog + " " + gifImage)})`), true);
+      assert.equal(await resourceCount(), beforeFullscreen);
       assert.equal(await evaluate(`!document.querySelector(${JSON.stringify(dialog + " button[aria-pressed]")})`), true);
-      if (width === 1280) await browser.capture("final-qa-fix-02", "fullscreen-en-1280", dialog);
+      if (width === 1280) await browser.capture("final-qa-fix-04", "fullscreen-en-1280", dialog);
       await click(byAria(dialog, stop));
       assert.equal(await absent(), true);
       await click(byAria(dialog, play));
@@ -899,10 +1062,44 @@ export async function runCase(id, browser) {
     assert.equal(await resourceCount(), 0);
     await click(byAria(dialog, "Play animation"));
     await loaded(dialog);
+    await send("Emulation.setEmulatedMedia", { features: [] });
+    for (const [shape, letter, width, height] of [["portrait", "c", 60, 100], ["landscape", "d", 100, 60]]) {
+      await viewport(width < height ? 390 : 1280, "en");
+      await db.product.update({ where: { id: "qa_native" }, data: { hoverGifUrl: `https://preview.example.test/${letter}.gif` } });
+      await go("/product/qa-colors");
+      const openButton = gallery + " button[aria-haspopup]";
+      const dimensions = () => evaluate(`[document.querySelector('${openButton}').offsetWidth,document.querySelector('${openButton}').offsetHeight]`);
+      const before = await dimensions();
+      const active = 'img[data-animation-state="playing"]';
+      browser.setMediaResponse({ delay: 900, fail: true });
+      await click(thumb);
+      await waitFor(byAria(gallery, "Cancel animation loading"));
+      assert.equal(await evaluate(`!!document.querySelector('${openButton} img:not([data-animation-state]):not(.invisible)')`), true);
+      await click(byAria(gallery, "Cancel animation loading"));
+      await waitFor(byAria(gallery, "Play animation"));
+      await click(byAria(gallery, "Play animation"));
+      await waitFor(byAria(gallery, "Retry animation"));
+      browser.setMediaResponse({ delay: 900, fail: false });
+      await click(byAria(gallery, "Retry animation"));
+      await waitFor(byAria(gallery, "Cancel animation loading"));
+      await click(openButton);
+      await waitFor(dialog + " " + active);
+      assert.deepEqual(await evaluate(`(() => {
+        const img = document.querySelector(${JSON.stringify(dialog + " " + active)});
+        const style = getComputedStyle(img);
+        return [img.naturalWidth, img.naturalHeight, style.objectFit, style.backgroundColor, img.parentElement.parentElement.querySelectorAll('img').length];
+      })()`), [width, height, "contain", "rgb(255, 255, 255)", 1]);
+      await browser.capture("final-qa-fix-04", shape, dialog);
+      await press("Escape", 27);
+      assert.deepEqual(await dimensions(), before);
+      await click(byAria(gallery, "Play animation"));
+      await go("/product/qa-cat");
+      assert.equal(await evaluate(`!document.querySelector('img[data-animation-state]')`), true);
+    }
     await go("/product/qa-cat");
     assert.equal(await absent(), true);
     assert.equal(await evaluate(`!document.querySelector('${gallery} button[aria-label^="Animation:"]')`), true);
-    return pass("UA/EN at 360/390/430/1280 px, semantic sizes, variant price and photo, deferred GIF fetch, autoplay, explicit reduced-motion override, gallery and fullscreen stop/restart, keyboard/touch navigation and photo zoom.", { requests });
+    return pass("UA/EN at 360/390/430/1280 px, variants and photos, deferred request, slow load, cancellation, failure/retry, route exit, square/portrait/landscape, fullscreen request reuse, reduced motion, and keyboard/touch navigation.", { requests });
   }
 
   if (id === "UX-17-18") {
@@ -911,13 +1108,13 @@ export async function runCase(id, browser) {
     const second = '.sf-product-card:has(h3 a[href="/product/qa-colors"]) .sf-product-visual';
     const still = '.sf-product-card:has(h3 a[href="/product/qa-still"]) .sf-product-visual';
     const favorite = first + " button[aria-pressed]";
-    const media = (card) => card + " button:has(.lucide-play, .lucide-pause)";
+    const media = (card) => card + " button:has(.lucide-play, .lucide-square, .lucide-loader-circle, .lucide-rotate-ccw)";
     const overlay = (card) => card + ' img[aria-hidden="true"]';
     const animate = (letter) => `https://preview.example.test/${letter}.gif`;
     const requests = () => evaluate("performance.getEntriesByType('resource').filter(r => r.name.startsWith('https://preview.example.test/')).map(r => r.name)");
     const loaded = (card) => until(() => evaluate(`(() => {
       const image = document.querySelector(${JSON.stringify(overlay(card))});
-      return image?.complete && image.naturalWidth > 0 && image.classList.contains('opacity-100');
+      return image?.complete && image.naturalWidth > 0 && image.dataset.animationState === 'playing';
     })()`), "decoded GIF overlay");
     const center = (selector) => evaluate(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)});

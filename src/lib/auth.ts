@@ -71,6 +71,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     },
     async session({ session, token }) {
       if (session.user) {
+        if (token.sub) session.user.id = token.sub;
         (session.user as { role?: string }).role = token.role as string | undefined;
       }
       return session;
