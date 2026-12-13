@@ -8,6 +8,8 @@ import { canCreateShipment, isPickupShipment, shipmentState } from "@/lib/np-shi
 import { WaybillRecovery } from "@/components/admin/waybill-recovery";
 import { WaybillAttemptDetails } from "@/components/admin/waybill-attempt-details";
 import { readServerEnv } from "@/lib/server-env";
+import { lockerOriginEnabled } from "@/lib/np-waybill-request";
+import { getShipmentPreferences } from "@/lib/np-origin-settings";
 import { storedAttempt } from "@/lib/np-waybill-reconciliation";
 import { isProviderRef } from "@/lib/np-warehouse-types";
 import { OrderStatusSelect } from "@/components/admin/order-status-select";
@@ -61,6 +63,9 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
   const [legacyFirstName, ...legacyLastName] = order.customerName.trim().split(/\s+/);
   const email = orderContactEmail(order);
   const canCreateTtn = mayManageShipment && hasPickupRefs && (state === "ready" || state === "rejected");
+  const preferences = canCreateTtn ? await getShipmentPreferences() : null;
+  const origin = attempt.success ? attempt.data.origin : undefined;
+  const originCopy = translations[locale].shipmentOrigin;
   const trackingUrl = order.novaPoshtaTtn
     ? `https://novaposhta.ua/tracking/?cargo_number=${encodeURIComponent(order.novaPoshtaTtn)}`
     : null;
@@ -154,6 +159,13 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
               <div><dt className="text-ink/50">City Ref</dt><dd className="break-all">{order.novaPoshtaCityRef || "—"}</dd></div>
               <div><dt className="text-ink/50">{labels.pickup}</dt><dd>{order.novaPoshtaBranch || order.shippingAddress || "—"}</dd></div>
               <div><dt className="text-ink/50">Branch Ref</dt><dd className="break-all">{order.novaPoshtaBranchRef || "—"}</dd></div>
+              {(origin || state === "legacy" || state === "created") && <div>
+                <dt className="text-ink/50">{state === "created" ? originCopy.used : originCopy.attempted}</dt>
+                <dd className="break-words">{origin ? [
+                  origin.method === "np_warehouse" ? originCopy.branch : originCopy.locker,
+                  origin.city || origin.cityRef, origin.point || origin.pointRef,
+                ].join(" · ") : originCopy.unavailable}</dd>
+              </div>}
               <div><dt className="text-ink/50">{statusCopy.fields.delivery}</dt><dd>{statusLabels(order, locale).delivery}</dd></div>
               <div><dt className="text-ink/50">{labels.cod}</dt><dd>{order.novaPoshtaCodAmount ? formatPrice(Number(order.novaPoshtaCodAmount)) : "—"}</dd></div>
               <div><dt className="text-ink/50">{labels.delivered}</dt><dd>{formatManagerDateTime(order.novaPoshtaDeliveredAt, locale)}</dd></div>
@@ -200,10 +212,12 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
                   {state === "legacy" && readServerEnv("NP_LEGACY_RECOVERY_ENABLED") !== "1" && <p className="text-sm">{shipmentCopy.legacy}</p>}
                   {mayManageShipment && (state === "unknown" || (state === "legacy" && readServerEnv("NP_LEGACY_RECOVERY_ENABLED") === "1")) &&
                     <WaybillRecovery key={order.recipientRevision} orderId={order.id} locale={locale} revision={order.recipientRevision}
+                      allowLookup={state !== "legacy" || readServerEnv("NP_LEGACY_SENDER_PROFILE_CONFIRMED") === "1"}
                       attemptId={order.novaPoshtaAttemptId} observedTtn={attempt.success ? attempt.data.observedTtn : undefined} />}
                 </>}
-                {canCreateTtn && <CreateTtnButton orderId={order.id} locale={locale} revision={order.recipientRevision}
-                  locker={order.deliveryMethod === "np_parcel_locker"} />}
+                {preferences && <CreateTtnButton key={order.recipientRevision} orderId={order.id} locale={locale} revision={order.recipientRevision}
+                  locker={order.deliveryMethod === "np_parcel_locker"} preferences={preferences}
+                  allowsLockerOrigin={lockerOriginEnabled(order.deliveryMethod)} />}
               </div>
             )}
 

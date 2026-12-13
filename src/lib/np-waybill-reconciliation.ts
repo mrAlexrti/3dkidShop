@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Order } from "@prisma/client";
 import { lookupNovaPoshtaWaybill } from "@/lib/novaposhta";
-import { carrierDate, documentAssociation, normalizeNovaPoshtaPhone } from "@/lib/np-waybill-request";
+import { carrierDate, legacyDocumentAssociation, normalizeNovaPoshtaPhone } from "@/lib/np-waybill-request";
 
 const associationSchema = z.object({
   description: z.string(), barcode: z.string(), sender: z.string(), senderCity: z.string(), senderAddress: z.string(),
@@ -9,6 +9,10 @@ const associationSchema = z.object({
 });
 
 export const storedAttempt = z.object({
+  origin: z.object({
+    method: z.enum(["np_warehouse", "np_parcel_locker"]),
+    city: z.string(), cityRef: z.string(), point: z.string(), pointRef: z.string(),
+  }).optional(),
   association: associationSchema.optional(), observedTtn: z.string().regex(/^\d{14}$/).optional(), observedRef: z.string().optional(),
 }).safeParse;
 
@@ -44,7 +48,7 @@ export async function verifyExistingWaybill(order: Order, ttn: string, day: stri
   }
   const attempt = storedAttempt(order.novaPoshtaAttemptDetails);
   const evidence = attempt.success ? attempt.data : undefined;
-  const expected = order.novaPoshtaAttemptId ? evidence?.association : documentAssociation(order);
+  const expected = order.novaPoshtaAttemptId ? evidence?.association : legacyDocumentAssociation(order);
   if (!expected || !order.number || !expected.sender || !expected.senderCity || !expected.senderAddress ||
       !order.novaPoshtaCityRef || !order.novaPoshtaBranchRef ||
       (evidence?.observedTtn && evidence.observedTtn !== ttn)) return { kind: "unverified" as const };

@@ -1,5 +1,6 @@
 import { isCashOnDelivery } from "@/lib/payments/payment-method";
 import { isProviderRef } from "@/lib/np-warehouse-types";
+import { lockerMeasures, type ShipmentOrigin } from "@/lib/np-origin";
 import { readServerEnv } from "@/lib/server-env";
 
 export type NovaPoshtaOrderInput = {
@@ -22,6 +23,7 @@ export type WaybillRequest = {
   apiKey: string;
   properties: Record<string, unknown>;
   association: DocumentAssociation;
+  origin: ShipmentOrigin;
 };
 
 export type DocumentAssociation = {
@@ -83,22 +85,41 @@ export function carrierDate(date: Date) {
   return new Intl.DateTimeFormat("uk-UA", { timeZone: "Europe/Kyiv" }).format(date);
 }
 
+export function lockerOriginEnabled(deliveryMethod: string | null | undefined) {
+  const key = deliveryMethod === "np_parcel_locker" ? "NP_LOCKER_TO_LOCKER_PROFILE" : "NP_LOCKER_TO_BRANCH_PROFILE";
+  return readServerEnv(key) === "warehouse-inline-v2";
+}
+
+// Legacy requests used the environment sender profile before origin selection was available.
+export function legacyDocumentAssociation(order: NovaPoshtaOrderInput) {
+  return readServerEnv("NP_LEGACY_SENDER_PROFILE_CONFIRMED") === "1" ? documentAssociation(order) : undefined;
+}
+
 function packageMeasurements(value: unknown) {
   if (!value || typeof value !== "object") return null;
   const { weight, length, width, height } = value as Record<string, unknown>;
-  const valid = (n: unknown, min: number, max: number): n is number =>
-    typeof n === "number" && Number.isFinite(n) && n >= min && n <= max;
-  if (!valid(weight, 0.1, 20) || !valid(length, 1, 60) || !valid(width, 1, 40) || !valid(height, 1, 30)) return null;
+  if (!lockerMeasures.every(({ name, min, max }) => {
+    const measurement = (value as Record<string, unknown>)[name];
+    return typeof measurement === "number" && Number.isFinite(measurement) && measurement >= min && measurement <= max;
+  })) return null;
   return { weight, volumetricLength: length, volumetricWidth: width, volumetricHeight: height };
 }
 
-export function prepareNovaPoshtaWaybill(order: NovaPoshtaOrderInput, packaging: unknown, attemptId: string, startedAt: Date):
+export function prepareNovaPoshtaWaybill(order: NovaPoshtaOrderInput, packaging: unknown, attemptId: string, startedAt: Date, selectedOrigin?: ShipmentOrigin):
   { success: true; request: WaybillRequest } | { success: false; error: string; missingFields?: string[] } {
   const config = shipmentConfig();
+  const origin = selectedOrigin ?? {
+    method: "np_warehouse" as const, city: "", point: "", cityRef: config.senderCityRef, pointRef: config.senderAddressRef,
+  };
+  const lockerOrigin = origin.method === "np_parcel_locker";
+  const lockerDestination = order.deliveryMethod === "np_parcel_locker";
+  if (lockerOrigin && !lockerOriginEnabled(order.deliveryMethod)) {
+    return { success: false, error: "NP_LOCKER_ORIGIN_UNVERIFIED" };
+  }
   const total = Number(order.total);
   const missing = {
     NP_API_KEY: !config.apiKey, NP_SENDER_REF: !config.senderRef, NP_CONTACT_SENDER_REF: !config.contactSenderRef,
-    NP_SENDER_CITY_REF: !config.senderCityRef, NP_SENDER_ADDRESS_REF: !config.senderAddressRef,
+    NP_SENDER_CITY_REF: !origin.cityRef, NP_SENDER_ADDRESS_REF: !origin.pointRef,
     NP_SENDER_PHONE: !config.senderPhone, customerName: !order.customerName.trim(),
     customerPhone: !/^380\d{9}$/.test(normalizeNovaPoshtaPhone(order.customerPhone)),
     novaPoshtaCityRef: !isProviderRef(order.novaPoshtaCityRef), novaPoshtaBranchRef: !isProviderRef(order.novaPoshtaBranchRef),
@@ -107,7 +128,7 @@ export function prepareNovaPoshtaWaybill(order: NovaPoshtaOrderInput, packaging:
   const missingFields = Object.keys(missing).filter(key => missing[key as keyof typeof missing]);
   if (missingFields.length) return { success: false, error: "NP_SHIPMENT_DETAILS_REQUIRED", missingFields };
 
-  const association = documentAssociation(order, config, attemptId);
+  const association = documentAssociation(order, { ...config, senderCityRef: origin.cityRef, senderAddressRef: origin.pointRef }, attemptId);
   const cod = association.collectionMode !== "none";
   const properties: Record<string, unknown> = {
     PayerType: config.payerType,
@@ -115,14 +136,14 @@ export function prepareNovaPoshtaWaybill(order: NovaPoshtaOrderInput, packaging:
     DateTime: new Intl.DateTimeFormat("uk-UA").format(startedAt),
     CargoType: config.cargoType,
     Weight: config.weight,
-    ServiceType: config.serviceType,
+    ServiceType: origin.point ? "WarehouseWarehouse" : config.serviceType,
     SeatsAmount: config.seatsAmount,
     Description: association.description,
     InfoRegClientBarcodes: attemptId,
     Cost: association.declaredValue,
-    CitySender: config.senderCityRef,
+    CitySender: origin.cityRef,
     Sender: config.senderRef,
-    SenderAddress: config.senderAddressRef,
+    SenderAddress: origin.pointRef,
     ContactSender: config.contactSenderRef,
     SendersPhone: normalizeNovaPoshtaPhone(config.senderPhone),
     CityRecipient: order.novaPoshtaCityRef,
@@ -135,7 +156,7 @@ export function prepareNovaPoshtaWaybill(order: NovaPoshtaOrderInput, packaging:
     NewAddress: "1",
     BackwardDeliveryData: cod ? [{ PayerType: "Recipient", CargoType: "Money", RedeliveryString: association.collection }] : undefined,
   };
-  if (order.deliveryMethod === "np_parcel_locker") {
+  if (lockerOrigin || lockerDestination) {
     const seat = packageMeasurements(packaging);
     if (!seat) return { success: false, error: "NP_PACKAGING_REQUIRED" };
     const payment = readServerEnv("NP_LOCKER_PAYMENT_METHOD");
@@ -144,7 +165,7 @@ export function prepareNovaPoshtaWaybill(order: NovaPoshtaOrderInput, packaging:
     if (!["Cash", "NonCash"].includes(payment) || !["Sender", "Recipient"].includes(payer)) {
       return { success: false, error: "NP_LOCKER_CONFIGURATION_REQUIRED" };
     }
-    if (cod && !["money-transfer", "payment-control"].includes(codMode)) {
+    if (cod && (readServerEnv("NP_LOCKER_COD_VERIFIED") !== "1" || !["money-transfer", "payment-control"].includes(codMode))) {
       return { success: false, error: "NP_LOCKER_COD_CONFIGURATION_REQUIRED" };
     }
     if (total > 6_000) return { success: false, error: "NP_LOCKER_VALUE_LIMIT" };
@@ -168,5 +189,5 @@ export function prepareNovaPoshtaWaybill(order: NovaPoshtaOrderInput, packaging:
       AfterpaymentOnGoodsCost: cod && codMode === "payment-control" ? association.collection : undefined,
     });
   }
-  return { success: true, request: { apiKey: config.apiKey, properties, association } };
+  return { success: true, request: { apiKey: config.apiKey, properties, association, origin } };
 }

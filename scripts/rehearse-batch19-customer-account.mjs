@@ -63,7 +63,8 @@ if (qaCases.includes("NOTIFICATION-FINAL")) {
 if (qaCases.includes("NP-WAYBILL") || qaCases.includes("ADMIN-RECIPIENT")) {
   Object.assign(env, {
     NP_LOCKER_PAYER_TYPE: "Recipient", NP_LOCKER_PAYMENT_METHOD: "Cash", NP_LOCKER_COD_MODE: "money-transfer",
-    NP_LEGACY_RECOVERY_ENABLED: "1",
+    NP_LEGACY_RECOVERY_ENABLED: "1", NP_LEGACY_SENDER_PROFILE_CONFIRMED: "1", NP_LOCKER_COD_VERIFIED: "1",
+    NP_LOCKER_TO_BRANCH_PROFILE: "warehouse-inline-v2",
   });
 }
 if (qaCases.includes("NP-WAYBILL")) env.BATCH19_WAYBILL_FIXTURE = "1";
@@ -226,7 +227,9 @@ try {
   const waybillMigration = "docs/release/np-02-waybill.sql";
   await assert.rejects(file(waybillMigration), /NP02_REVIEW_OR_BASELINE_GUARD_MISSING/);
   await file(waybillMigration, ["-c", "SET np02.reviewed_execution='waybill-recovery-reviewed'"]);
-  for (const command of ['SELECT evidence FROM public."OrderWaybillRecovery"',
+  for (const command of ['SELECT snapshot FROM public."OrderWaybillAttempt"',
+    'UPDATE public."OrderWaybillAttempt" SET snapshot = NULL', 'DELETE FROM public."OrderWaybillAttempt"',
+    'SELECT evidence FROM public."OrderWaybillRecovery"',
     'UPDATE public."OrderWaybillRecovery" SET evidence = NULL', 'DELETE FROM public."OrderWaybillRecovery"']) {
     await assert.rejects(sql(["-c", "SET ROLE app_3dkid; " + command]), /permission denied/);
   }

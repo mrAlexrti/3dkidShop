@@ -87,6 +87,8 @@ async function verify() {
       "@/components/admin/order-recipient-editor": { OrderRecipientEditor: () => null },
       "@/lib/order-recipient": { canEditOrderRecipient: () => false, orderContactEmail: () => "" },
       "@/lib/np-waybill-reconciliation": { storedAttempt: () => ({ success: false }) },
+      "@/lib/np-origin-settings": { getShipmentPreferences: async () => null },
+      "@/lib/np-waybill-request": { lockerOriginEnabled: () => false },
       "@/lib/server-env": { readServerEnv: () => "" },
       "@/components/admin/order-status-select": { OrderStatusSelect: () => null },
       "@/components/admin/take-order-into-work-button": { TakeOrderIntoWorkButton: () => null },
@@ -259,11 +261,14 @@ async function verify() {
   const ttnRoute = sourceModule<{ POST(req: Request, context: { params: Promise<{ id: string }> }): Promise<Response> }>("src/app/api/admin/orders/[id]/create-ttn/route.ts", {
     "next/server": { NextResponse }, "node:crypto": { randomUUID: () => "synthetic-attempt" },
     "@/lib/np-waybill-admin": shippingAdmin,
-    "@/lib/np-waybill-request": { prepareNovaPoshtaWaybill: () => ({ success: true, request: { association: {} } }) },
+    "@/lib/np-origin-settings": { resolveShipmentOrigin: async () => ({ pointRef: "fixture" }) },
+    "@/lib/np-waybill-request": { prepareNovaPoshtaWaybill: () => ({ success: true, request: { association: {}, properties: {} } }) },
     "@/lib/novaposhta": {
       createNovaPoshtaWaybill: async () => { shipmentCreates++; return { success: true, ttn: ttn.novaPoshtaTtn, ref: "isolated-ref", response: {} }; },
     },
-    "@/lib/payments/acceptance": acceptance, "@/lib/prisma": { prisma: { order: {
+    "@/lib/payments/acceptance": acceptance, "@/lib/prisma": { prisma: {
+      orderWaybillAttempt: { createMany: async () => ({ count: 1 }) },
+      order: {
       findUnique: async () => ({ ...shipmentOrder }),
       updateMany: async ({ where, data }: Prisma.OrderUpdateManyArgs) => {
         if (shipmentOrder.novaPoshtaTtn !== where?.novaPoshtaTtn ||

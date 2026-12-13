@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { isOperationalOrder } from "@/lib/payments/acceptance";
 import { prisma } from "@/lib/prisma";
+import { rememberShipmentOrigin, resolveShipmentOrigin } from "@/lib/np-origin-settings";
 import { createNovaPoshtaWaybill } from "@/lib/novaposhta";
 import { prepareNovaPoshtaWaybill } from "@/lib/np-waybill-request";
 import { canCreateShipment, NP_WAYBILL_REJECTED, NP_WAYBILL_REVIEW, shipmentState } from "@/lib/np-shipment";
@@ -26,23 +27,46 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const state = shipmentState(order);
   if (state !== "ready" && state !== "rejected") return review();
 
-  const input = await request.json().catch(() => null);
+  let input;
+  try {
+    const body = await request.text();
+    input = body ? JSON.parse(body) : {};
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid shipment input");
+  } catch {
+    return NextResponse.json({ success: false, error: "NP_ORIGIN_INVALID" }, { status: 400 });
+  }
   if (input?.revision !== undefined && input.revision !== order.recipientRevision) return review();
+  const origin = await resolveShipmentOrigin(input?.origin);
+  if (!origin || (input?.rememberOrigin === true && input?.origin?.choice !== "selected")) {
+    return NextResponse.json({ success: false, error: "NP_ORIGIN_INVALID" }, { status: 400 });
+  }
   const attemptId = randomUUID();
   const startedAt = new Date();
-  const prepared = prepareNovaPoshtaWaybill(order, input?.packaging, attemptId, startedAt);
+  const prepared = prepareNovaPoshtaWaybill(order, input?.packaging, attemptId, startedAt, origin);
   if (!prepared.success) return NextResponse.json(prepared, { status: 400 });
 
-  const { association } = prepared.request;
-  const claim = await prisma.order.updateMany({
-    where: shipmentSnapshot(order),
-    data: {
-      novaPoshtaError: NP_WAYBILL_REVIEW, novaPoshtaAttemptId: attemptId,
-      novaPoshtaAttemptStartedAt: startedAt, novaPoshtaAttemptFinishedAt: null,
-      novaPoshtaAttemptDetails: { association },
-    },
+  const { association, properties } = prepared.request;
+  const attempt = { association, origin };
+  const claimed = await prisma.$transaction(async tx => {
+    const claim = await tx.order.updateMany({
+      where: shipmentSnapshot(order),
+      data: {
+        novaPoshtaError: NP_WAYBILL_REVIEW, novaPoshtaAttemptId: attemptId,
+        novaPoshtaAttemptStartedAt: startedAt, novaPoshtaAttemptFinishedAt: null,
+        novaPoshtaAttemptDetails: attempt,
+      },
+    });
+    if (claim.count !== 1) return false;
+    await tx.orderWaybillAttempt.createMany({ data: [{
+      id: attemptId, orderId: id, adminId: administrator, startedAt,
+      snapshot: { ...attempt, recipientRevision: order.recipientRevision, deliveryMethod: order.deliveryMethod,
+        destinationCity: order.novaPoshtaCityRef, destinationPoint: order.novaPoshtaBranchRef,
+        serviceType: String(properties.ServiceType) },
+    }] });
+    if (input?.rememberOrigin === true) await rememberShipmentOrigin(tx, origin);
+    return true;
   });
-  if (claim.count !== 1) return review();
+  if (!claimed) return review();
 
   const inFlight = {
     id, novaPoshtaTtn: null, novaPoshtaError: NP_WAYBILL_REVIEW, novaPoshtaAttemptId: attemptId,
@@ -56,7 +80,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       const write = await prisma.order.updateMany({
         where: inFlight,
         data: { novaPoshtaError: error, novaPoshtaAttemptFinishedAt: new Date(),
-          novaPoshtaAttemptDetails: { association, diagnostic: result.diagnostic } },
+          novaPoshtaAttemptDetails: { ...attempt, diagnostic: result.diagnostic } },
       });
       if (write.count !== 1) return review();
       return NextResponse.json({ success: false, error }, { status: 502 });
@@ -65,7 +89,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const saved = await prisma.order.updateMany({
       where: inFlight,
       data: { ...fields, novaPoshtaAttemptFinishedAt: new Date(),
-        novaPoshtaAttemptDetails: { association, response: result.response } },
+        novaPoshtaAttemptDetails: { ...attempt, response: result.response } },
     });
     if (saved.count !== 1) return review();
     await notifySavedWaybill(order, fields);
@@ -79,7 +103,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         data: {
           novaPoshtaAttemptFinishedAt: new Date(),
           novaPoshtaAttemptDetails: {
-            association, diagnostic: { ...(result.success ? result.response : result.diagnostic), classification: "persistence" },
+            ...attempt, diagnostic: { ...(result.success ? result.response : result.diagnostic), classification: "persistence" },
             ...(result.success ? { observedTtn: result.ttn, observedRef: result.ref } : {}),
           },
         },

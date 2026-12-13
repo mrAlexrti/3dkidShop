@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createNovaPoshtaWaybill } from "../src/lib/novaposhta";
-import { prepareNovaPoshtaWaybill } from "../src/lib/np-waybill-request";
+import { prepareNovaPoshtaWaybill, type NovaPoshtaOrderInput } from "../src/lib/np-waybill-request";
 
 const branchRef = "2bb8cee8-e1c2-11e3-8c4a-0050568002cf";
 const lockerRef = "14e60d67-9082-11ef-98f8-d4f5ef0df2b9";
@@ -11,7 +11,8 @@ Object.assign(process.env, {
   NP_SENDER_CITY_REF: cityRef, NP_SENDER_ADDRESS_REF: branchRef, NP_SENDER_PHONE: "0500000001",
   NP_PAYER_TYPE: "Recipient", NP_PAYMENT_METHOD: "Cash", NP_DEFAULT_WEIGHT: "0.5",
   NP_DEFAULT_CARGO_TYPE: "Parcel", NP_DEFAULT_SERVICE_TYPE: "WarehouseWarehouse", NP_DEFAULT_SEATS_AMOUNT: "1",
-  NP_LOCKER_PAYMENT_METHOD: "NonCash", NP_LOCKER_PAYER_TYPE: "Sender", NP_LOCKER_COD_MODE: "payment-control",
+  NP_LOCKER_PAYMENT_METHOD: "NonCash", NP_LOCKER_PAYER_TYPE: "Sender", NP_LOCKER_COD_MODE: "payment-control", NP_LOCKER_COD_VERIFIED: "1",
+  NP_LOCKER_TO_BRANCH_PROFILE: "", NP_LOCKER_TO_LOCKER_PROFILE: "",
 });
 const base = {
   number: "0004", customerName: "Synthetic Buyer", customerPhone: "380500000002", paymentMethod: "Картка онлайн",
@@ -46,6 +47,35 @@ for (const pack of [null, {}, { ...packaging, width: 41 }, { ...packaging, heigh
   assert.equal(prepare(base, pack).success, false);
 }
 
+const origin = { method: "np_parcel_locker" as const, city: "Sender city", cityRef,
+  point: "Sender locker", pointRef: "00000000-0000-4000-8000-000000000047" };
+const lockerOrigin = (order: NovaPoshtaOrderInput = base, pack: unknown = packaging) =>
+  prepareNovaPoshtaWaybill(order, pack, "11111111-1111-4111-8111-111111111111", new Date(), origin);
+const branchDestination = { ...base, deliveryMethod: "np_warehouse", novaPoshtaBranchRef: branchRef };
+assert.deepEqual(lockerOrigin(branchDestination), { success: false, error: "NP_LOCKER_ORIGIN_UNVERIFIED" });
+assert.equal(lockerOrigin().success, false);
+process.env.NP_LOCKER_TO_BRANCH_PROFILE = "warehouse-inline-v2";
+assert.equal(lockerOrigin().success, false);
+assert.deepEqual(lockerOrigin(branchDestination, null), { success: false, error: "NP_PACKAGING_REQUIRED" });
+const lockerToBranch = lockerOrigin(branchDestination);
+assert.ok(lockerToBranch.success);
+assert.equal(lockerToBranch.request.properties.RecipientWarehouseRef, branchRef);
+process.env.NP_LOCKER_TO_LOCKER_PROFILE = "warehouse-inline-v2";
+const lockerToLocker = lockerOrigin();
+assert.ok(lockerToLocker.success);
+assert.equal(lockerToLocker.request.properties.RecipientWarehouseRef, lockerRef);
+for (const { request } of [lockerToBranch, lockerToLocker]) {
+  assert.equal(request.properties.SenderAddress, origin.pointRef);
+  assert.equal(request.association.senderAddress, origin.pointRef);
+  assert.equal(request.properties.ServiceType, "WarehouseWarehouse");
+  assert.deepEqual(request.properties.OptionsSeat, [{ weight: "0.5", volumetricLength: "12", volumetricWidth: "10", volumetricHeight: "8" }]);
+  assert.equal(request.properties.BackwardDeliveryData, undefined);
+  assert.equal(request.properties.AfterpaymentOnGoodsCost, undefined);
+}
+process.env.NP_LOCKER_COD_VERIFIED = "";
+assert.deepEqual(lockerOrigin({ ...codInput, paidAt: null }),
+  { success: false, error: "NP_LOCKER_COD_CONFIGURATION_REQUIRED" });
+
 async function testProvider() {
   const original = globalThis.fetch;
   try {
@@ -67,5 +97,5 @@ async function testProvider() {
     globalThis.fetch = original;
   }
 }
-testProvider().then(() => console.log("PASS NP-02 branch payload, locker prepaid and payment control, dimensions, and response sanitization."))
+testProvider().then(() => console.log("PASS NP-02E four payload combinations, disabled origin routes and locker COD gates, measured packaging, and response sanitization."))
   .catch(error => { console.error(error); process.exitCode = 1; });

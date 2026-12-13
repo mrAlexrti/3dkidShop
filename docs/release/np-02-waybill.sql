@@ -17,6 +17,18 @@ ALTER TABLE public."Order"
 CREATE UNIQUE INDEX "Order_novaPoshtaTtn_key" ON public."Order" ("novaPoshtaTtn");
 CREATE UNIQUE INDEX "Order_novaPoshtaTtnRef_key" ON public."Order" ("novaPoshtaTtnRef");
 
+CREATE TABLE public."OrderWaybillAttempt" (
+  id text PRIMARY KEY,
+  "orderId" text NOT NULL REFERENCES public."Order"(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+  "adminId" text NOT NULL,
+  "startedAt" timestamp(3) NOT NULL,
+  snapshot jsonb NOT NULL
+);
+CREATE INDEX "OrderWaybillAttempt_orderId_startedAt_idx"
+  ON public."OrderWaybillAttempt" ("orderId", "startedAt");
+REVOKE ALL ON public."OrderWaybillAttempt" FROM PUBLIC, app_3dkid;
+GRANT INSERT ON public."OrderWaybillAttempt" TO app_3dkid;
+
 CREATE TABLE public."OrderWaybillRecovery" (
   id text PRIMARY KEY,
   "orderId" text NOT NULL REFERENCES public."Order"(id) ON DELETE RESTRICT ON UPDATE CASCADE,

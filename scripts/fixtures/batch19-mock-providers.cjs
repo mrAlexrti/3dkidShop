@@ -132,6 +132,12 @@ globalThis.fetch = async (input, init) => {
     }
     if (calledMethod === "getWarehouses" && methodProperties.CityRef === "db5c88f0-391c-11dd-90d9-001a92567626") {
       const number = methodProperties.FindByString;
+      if (process.env.BATCH19_WAYBILL_FIXTURE === "1" && number === "Fixture Branch" && !methodProperties.TypeOfWarehouseRef) {
+        return Response.json({ success: true, data: [{
+          Ref: "00000000-0000-4000-8000-000000000048", CityRef: methodProperties.CityRef, Description: "Fixture Branch East",
+          TypeOfWarehouse: "9a68df70-0267-42a8-bb5c-37f427e36ee4",
+        }] });
+      }
       if (number === "slow") await new Promise(resolve => setTimeout(resolve, 1400));
       const record = {
         CityRef: methodProperties.CityRef, Ref: "14e60d67-9082-11ef-98f8-d4f5ef0df2b9", Number: "47081",

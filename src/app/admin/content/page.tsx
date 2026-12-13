@@ -8,7 +8,9 @@ import { AboutContentFields } from "@/components/admin/about-content-fields";
 import { ABOUT_CONTENT_KEYS, ACCOUNT_ILLUSTRATIONS } from "@/lib/site-content";
 import { MediaUrlField } from "@/components/admin/media-url-field";
 import { SeoContentFields } from "@/components/admin/seo-content-fields";
-import { getT } from "@/lib/i18n-server";
+import { ShipmentOriginSettings } from "@/components/admin/shipment-origin-settings";
+import { readShipmentPreferences } from "@/lib/np-origin-settings";
+import { getLocale } from "@/lib/i18n-server";
 import { translations } from "@/lib/i18n";
 import { FONT_THEMES, resolveFontTheme } from "@/lib/fonts";
 import { SITE_FONT_KEY } from "@/lib/site-settings";
@@ -21,7 +23,8 @@ import { blobUploadsConfigured } from "@/lib/media-upload-server";
 
 export default async function AdminContentPage() {
   await requireAdmin();
-  const t = await getT();
+  const locale = await getLocale();
+  const t = translations[locale];
   const tc = t.admin.content;
   const notificationSettings = await getNotificationSettings();
 
@@ -103,6 +106,7 @@ export default async function AdminContentPage() {
         </div>
         <AdminSaveButton>{tc.save}</AdminSaveButton>
       </AdminForm>
+      <ShipmentOriginSettings locale={locale} preferences={readShipmentPreferences(content)} />
       <AdminForm action={updateNotificationSettings} className="glass mt-6 max-w-3xl space-y-6 rounded-xl2 p-4 shadow-soft sm:p-6">
         <h2 className="font-display text-xl">{t.notifications.title}</h2>
         <p className="text-sm text-ink/60">{t.notifications.description}</p>

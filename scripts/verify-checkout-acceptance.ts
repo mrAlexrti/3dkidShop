@@ -98,6 +98,7 @@ const work = sourceModule<typeof import("../src/lib/orders/take-into-work")>("sr
 const ttn = sourceModule<typeof import("../src/app/api/admin/orders/[id]/create-ttn/route")>("src/app/api/admin/orders/[id]/create-ttn/route.ts", {
   "next/server": { NextResponse }, "node:crypto": crypto, "@/lib/prisma": { prisma: db },
   "@/lib/payments/acceptance": acceptance, "@/lib/np-waybill-admin": { shipmentAdministrator: async () => "synthetic-admin" },
+  "@/lib/np-origin-settings": { resolveShipmentOrigin: forbidden },
   "@/lib/novaposhta": { createNovaPoshtaWaybill: forbidden }, "@/lib/np-waybill-request": { prepareNovaPoshtaWaybill: forbidden },
 });
 const admin = sourceModule<typeof import("../src/lib/actions/orders")>("src/lib/actions/orders.ts", { "@/lib/prisma": { prisma: db }, "@/lib/payments/acceptance": acceptance, "next/cache": { revalidatePath: () => {} }, "@/lib/actions/require-admin": { requireAdmin: async () => {} }, "@/lib/notifications/orders": notifications, "@/lib/order-status": orderStatus, "@/lib/payments/transitions": lifecycle, "@/lib/orders/take-into-work": work, "@/lib/status": status });

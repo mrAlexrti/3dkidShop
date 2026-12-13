@@ -14,13 +14,18 @@ const lookup = scope.extend({
   day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   page: z.number().int().min(1).max(100),
 });
+const recoveryReference = z.string().min(3).max(64).regex(/^[A-Za-z0-9]+(?:[-/][A-Za-z0-9]+)+$/);
 const unlock = scope.extend({
   action: z.literal("unlock"),
   cabinetChecked: z.literal(true),
   noPendingSave: z.literal(true),
-  caseReference: z.string().regex(/^[A-Za-z0-9]+(?:[-/][A-Za-z0-9]+)+$/).max(64),
+  evidenceSource: z.enum(["support", "carrierRecord"]).default("support"),
+  caseReference: recoveryReference.optional(),
+  recordReference: z.string().max(64).regex(/^[A-Za-z0-9]+(?:[-/][A-Za-z0-9]+)*$/).optional(),
+  originalRequestMatched: z.literal(true).optional(),
   reason: z.enum(["confirmedNotCreated", "confirmedRejected"]),
-});
+}).refine(data => data.evidenceSource === "support" ? Boolean(data.caseReference) :
+  Boolean(data.recordReference && data.originalRequestMatched));
 
 function reply(error: string, status: number) {
   return NextResponse.json({ success: false, error }, { status });
@@ -64,7 +69,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       await tx.orderWaybillRecovery.createMany({ data: [{
         orderId: id, adminId: administrator, action: data.action, attemptId: order.novaPoshtaAttemptId,
         evidence: data.action === "unlock" ? {
-          caseReference: data.caseReference, reason: data.reason, cabinetChecked: true, noPendingSave: true,
+          evidenceSource: data.evidenceSource, reason: data.reason, cabinetChecked: true, noPendingSave: true,
+          ...(data.evidenceSource === "support" ? { caseReference: data.caseReference } :
+            { recordReference: data.recordReference, originalRequestMatched: true }),
         } : { ttn: data.ttn, ref: document?.ref, day: data.day, page: data.page },
       }] });
       return true;

@@ -328,6 +328,7 @@ model Order {
   novaPoshtaAttemptFinishedAt  DateTime?
   novaPoshtaAttemptDetails     Json?
   novaPoshtaRecovery           OrderWaybillRecovery[]
+  novaPoshtaWaybillAttempts    OrderWaybillAttempt[]
   items                   OrderItem[]
   createdAt               DateTime    @default(now())
 
@@ -468,6 +469,17 @@ model VariantFilamentAlternative {
 
   @@id([groupId, filamentId])
   @@index([filamentId])
+}
+
+model OrderWaybillAttempt {
+  id        String   @id
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  adminId   String
+  startedAt DateTime
+  snapshot  Json
+
+  @@index([orderId, startedAt])
 }
 
 model OrderWaybillRecovery {

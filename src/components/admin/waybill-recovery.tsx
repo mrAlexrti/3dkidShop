@@ -7,11 +7,13 @@ import { translations, type Locale } from "@/lib/i18n";
 
 const inputClass = "min-w-0 rounded-xl border border-ink/20 bg-white px-3 py-2";
 
-export function WaybillRecovery({ orderId, locale, revision, attemptId, observedTtn }: {
-  orderId: string; locale: Locale; revision: number; attemptId: string | null; observedTtn?: string;
+export function WaybillRecovery({ orderId, locale, revision, attemptId, observedTtn, allowLookup }: {
+  orderId: string; locale: Locale; revision: number; attemptId: string | null; observedTtn?: string; allowLookup: boolean;
 }) {
   const router = useRouter();
   const copy = translations[locale].waybillRecovery;
+  const originCopy = translations[locale].shipmentOrigin;
+  const [evidenceSource, setEvidenceSource] = useState("support");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<keyof typeof copy.outcomes>();
   const [verified, setVerified] = useState(false);
@@ -23,7 +25,9 @@ export function WaybillRecovery({ orderId, locale, revision, attemptId, observed
     if (!action) return;
     const form = new FormData(event.currentTarget);
     const evidence = action === "unlock" ? {
-      caseReference: String(form.get("caseReference") ?? "").trim(), reason: form.get("reason"),
+      evidenceSource, reason: form.get("reason"),
+      ...(evidenceSource === "support" ? { caseReference: String(form.get("caseReference") ?? "").trim() } :
+        { recordReference: String(form.get("recordReference") ?? "").trim(), originalRequestMatched: form.has("originalRequestMatched") }),
       cabinetChecked: form.has("cabinetChecked"), noPendingSave: form.has("noPendingSave"),
     } : { ttn: String(form.get("ttn") ?? "").trim(), day: form.get("day"), page: Number(form.get("page")) };
     setBusy(true);
@@ -53,7 +57,8 @@ export function WaybillRecovery({ orderId, locale, revision, attemptId, observed
   return (
     <div className="space-y-4">
       {!attemptId && <p>{copy.legacy}</p>}
-      <form onSubmit={submit} onChange={() => { setVerified(false); setResult(undefined); }} className="space-y-2">
+      {!allowLookup && <p>{originCopy.legacyProfile}</p>}
+      {allowLookup && <form onSubmit={submit} onChange={() => { setVerified(false); setResult(undefined); }} className="space-y-2">
         <fieldset disabled={busy} className="grid gap-2">
           <legend className="mb-2">{copy.lookupHelp}</legend>
           <label className="grid gap-1">{translations[locale].statuses.waybill.tracking}
@@ -66,13 +71,24 @@ export function WaybillRecovery({ orderId, locale, revision, attemptId, observed
           <Button type="submit" value="check">{copy.check}</Button>
           {verified && <Button type="submit" value="attach">{copy.attach}</Button>}
         </fieldset>
-      </form>
+      </form>}
       {!observedTtn && <form onSubmit={submit} className="border-t border-ink/10 pt-4">
         <fieldset disabled={busy} className="grid gap-3">
           <legend className="mb-2">{copy.unlockHelp}</legend>
-          <label className="grid gap-1">{copy.caseReference}
-            <input className={inputClass} name="caseReference" maxLength={64} required />
+          <label className="grid gap-1">{originCopy.evidenceSource}
+            <select className={inputClass} name="evidenceSource" value={evidenceSource} onChange={event => setEvidenceSource(event.target.value)}>
+              <option value="support">{originCopy.support}</option>
+              <option value="carrierRecord">{originCopy.carrierRecord}</option>
+            </select>
           </label>
+          {evidenceSource === "support" ? <label className="grid gap-1">{copy.caseReference}
+            <input className={inputClass} name="caseReference" maxLength={64} required />
+          </label> : <>
+            <label className="grid gap-1">{originCopy.recordReference}
+              <input className={inputClass} name="recordReference" maxLength={64} required />
+            </label>
+            <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" name="originalRequestMatched" required />{originCopy.requestMatched}</label>
+          </>}
           <label className="grid gap-1">{copy.resolution}
             <select name="reason" required defaultValue="" className={inputClass}>
               <option value="" disabled>{copy.chooseResolution}</option>

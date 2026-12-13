@@ -528,9 +528,12 @@ export async function runCase(id, browser) {
     await go("/admin/orders/" + legacy.id);
     await textIncludes("Попередня спроба потребує звірки", "#admin-content");
     await textIncludes("Підтвердити відсутність ТТН та розблокувати", "#admin-content");
-    await browser.capture("np-02", "uk-mobile-unlock", '#admin-content form:has(input[name="noPendingSave"])');
+    await browser.capture("np-02e", "uk-mobile-unlock", '#admin-content form:has(input[name="noPendingSave"])');
     assert.equal((await recover(legacy, { ...ticket, noPendingSave: false })).status, 400);
-    const [unlockOne, unlockTwo] = await Promise.all([recover(legacy, ticket), recover(legacy, ticket)]);
+    const independent = { ...ticket, caseReference: undefined, evidenceSource: "carrierRecord",
+      recordReference: "AUDIT-0042", originalRequestMatched: true };
+    assert.equal((await recover(legacy, { ...independent, originalRequestMatched: false })).status, 400);
+    const [unlockOne, unlockTwo] = await Promise.all([recover(legacy, independent), recover(legacy, independent)]);
     assert.deepEqual([unlockOne.status, unlockTwo.status].sort(), [200, 409]);
     assert.equal(saves().length, 1);
     const ready = await readOrder(legacy);
@@ -539,10 +542,106 @@ export async function runCase(id, browser) {
     assert.equal((await create(ready, { revision: 1, packaging })).status, 409);
     assert.equal((await create(ready, { revision: 2, packaging: { ...packaging, width: 41 } })).data.error, "NP_PACKAGING_REQUIRED");
     assert.equal((await readOrder(ready)).novaPoshtaAttemptId, null);
+    await go("/admin/orders/" + ready.id);
+    await textIncludes("Місце відправлення", "[data-shipment-create]");
+    await browser.capture("np-02e", "uk-mobile-create", "[data-shipment-create]");
+
+    const changeOption = (selector, option) => evaluate("(() => { const el = document.querySelector(" +
+      JSON.stringify(selector) + "); el.value = " + JSON.stringify(option) +
+      "; el.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    const shipmentSettings = body => evaluate("fetch('/api/admin/shipment-settings',{method:'POST',headers:{'Content-Type':'application/json'},body:" +
+      JSON.stringify(JSON.stringify(body)) + "}).then(response => response.status)");
+    const directoryLookup = (calledMethod, methodProperties) => evaluate("fetch('/api/novaposhta',{method:'POST',headers:{'Content-Type':'application/json'},body:" +
+      JSON.stringify(JSON.stringify({modelName:"Address", calledMethod, methodProperties})) + "}).then(response => response.json())");
+    async function proof(cityName, pointName, method) {
+      const { data: [{ Addresses: [place] }] } = await directoryLookup("searchSettlements", { CityName: cityName, Page: 1 });
+      const { data: [point] } = await directoryLookup("getWarehouses", {
+        CityRef: place.DeliveryCity, FindByString: pointName, Page: 1,
+        ...(method === "np_parcel_locker" ? { TypeOfWarehouseRef: "f9316480-5f2d-425d-bc2c-ac7cd29decf0" } : {}),
+      });
+      return { method, city: place.Present.trim(), cityRef: place.DeliveryCity, cityProof: place.selection,
+        point: point.Number ? "№" + point.Number + " — " + point.Description : point.Description,
+        pointRef: point.Ref, pointProof: point.selection };
+    }
+    const defaultBranch = await proof("Kyiv", "Test branch", "np_warehouse");
+    const senderLocker = await proof("Дніпро", "47081", "np_parcel_locker");
+    const wrongType = { ...senderLocker, method: "np_warehouse" };
+    assert.equal(await shipmentSettings({ action: "origin", selection: wrongType }), 400);
+    assert.equal((await create(ready, { revision: 2, packaging, origin: { choice: "selected", selection: wrongType } })).data.error, "NP_ORIGIN_INVALID");
+
+    await localized(1280, "en");
+    await go("/admin/content");
+    const prefs = "#shipment-settings";
+    await fill(prefs + ' input[name="originCity"]', "Kyiv");
+    await clickLabel("Synthetic City", prefs + " button");
+    await fill(prefs + ' input[name="originPoint"]', "Test branch");
+    await clickLabel("Synthetic Branch", prefs + " button");
+    await clickLabel("Save default point", prefs + " button");
+    await textIncludes("Settings saved.", prefs);
+    assert.equal(await shipmentSettings({ action: "origin", selection: senderLocker }), 200);
+    assert.equal(await shipmentSettings({ action: "preferred", method: "np_parcel_locker" }), 200);
+    const fromLocker = await make("920020", { deliveryMethod: "np_warehouse", customerEmail: null,
+      novaPoshtaBranchRef: branch.novaPoshtaBranchRef, novaPoshtaCityRef: branch.novaPoshtaCityRef });
+    put({ response: success("87") });
+    assert.equal((await create(fromLocker, { revision: 1, packaging, origin: { choice: "saved", method: senderLocker.method,
+      cityRef: senderLocker.cityRef, pointRef: senderLocker.pointRef } })).status, 200);
+    assert.equal(saves().at(-1).SenderAddress, senderLocker.pointRef);
+    assert.equal(saves().at(-1).RecipientWarehouseRef, branch.novaPoshtaBranchRef);
+    assert.equal((await readOrder(fromLocker)).novaPoshtaAttemptDetails.origin.method, "np_parcel_locker");
+    await fill(prefs + ' input[name="name"]', "Small box");
+    await fill(prefs + ' input[name="length"]', "18");
+    await fill(prefs + ' input[name="width"]', "14");
+    await fill(prefs + ' input[name="height"]', "9");
+    await clickLabel("Save preset", prefs + " button");
+    await until(async () => !!(await db.siteContent.findFirst({ where: { key: { startsWith: "np_shipment_v1_package_" } } })), "durable packaging preset");
+    await browser.capture("np-02e", "en-desktop-origin-settings", prefs);
+
+    await go("/admin/orders/" + ready.id);
+    const creator = "[data-shipment-create]";
+    await textIncludes("This sender locker route has not been confirmed", creator);
+    assert.equal(await read(creator + ' select[name="shipmentOriginType"]', "value"), "np_parcel_locker");
+    assert.equal(await read(creator + ' button[type="submit"]', "disabled"), true);
+    assert.equal((await create(ready, { revision: 2, packaging, origin: { choice: "selected", selection: senderLocker } })).data.error, "NP_LOCKER_ORIGIN_UNVERIFIED");
+    assert.equal((await readOrder(ready)).novaPoshtaAttemptId, null);
+    await changeOption(creator + ' select[name="packagePreset"]', "Small box");
+    assert.equal(await read(creator + ' input[name="length"]', "value"), "18");
+    assert.equal(await read(creator + ' input[name="weight"]', "value"), "");
+    await changeOption(creator + ' select[name="shipmentOriginType"]', "np_warehouse");
+    await textIncludes(defaultBranch.point, creator);
+    assert.equal(await read(creator + ' input[name="length"]', "value"), "18");
+    await changeOption(creator + ' select[name="shipmentOriginChoice"]', "selected");
+    await fill(creator + ' input[name="originCity"]', "failure");
+    await textIncludes("Nova Poshta is temporarily unavailable", creator);
+    assert.equal(await read(creator + ' input[name="length"]', "value"), "18");
+    await fill(creator + ' input[name="originCity"]', "Дніпро");
+    await clickLabel("м. Дніпро", creator + " button");
+    await fill(creator + ' input[name="originPoint"]', "47081");
+    await until(() => evaluate("!document.querySelector('[data-shipment-create] [role=status]')"), "branch lookup filter settled");
+    assert.equal(await evaluate("document.querySelector('[data-shipment-create]').innerText.includes('№47081')"), false);
+    await fill(creator + ' input[name="originPoint"]', "Fixture Branch");
+    await clickLabel("Fixture Branch East", creator + " button");
+    await fill(creator + ' input[name="weight"]', "0.6");
+    await fill(creator + ' input[name="length"]', "16");
+    assert.equal(await read(creator + ' input[name="width"]', "value"), "14");
+    await click(creator + ' input[name="rememberOrigin"]');
+    await viewport(390, "en");
+    const style = await evaluate("(() => { const root = document.querySelector('[data-shipment-create]'); const button = root.querySelector('button[type=submit]'); return {height: button.getBoundingClientRect().height, width: root.getBoundingClientRect().width, fits: root.scrollWidth <= root.clientWidth, layout: getComputedStyle(root.querySelector('input[name=weight]').closest('fieldset')).display}; })()");
+    assert.ok(style.height >= 44 && style.width <= 390 && style.fits && style.layout === "grid", JSON.stringify(style));
+    await browser.capture("np-02e", "en-mobile-origin-and-measurements", creator);
 
     put({ response: { success: false, data: [], errors: ["OptionsSeat is empty", "Synthetic Fixture 380501234567 ops02-mock-only"], errorCodes: ["20000200226"], warnings: ["Weight is changed"], warningCodes: ["30000200881"] } });
-    assert.equal((await create(ready)).status, 502);
+    await clickLabel("Create waybill", creator + " button");
+    await until(async () => Boolean((await readOrder(ready)).novaPoshtaAttemptFinishedAt), "selected origin attempt settled");
     const held = await readOrder(ready);
+    const snapshot = await db.orderWaybillAttempt.findUniqueOrThrow({ where: {id: held.novaPoshtaAttemptId} });
+    assert.equal(snapshot.snapshot.origin.point, "Fixture Branch East");
+    assert.equal(snapshot.snapshot.destinationPoint, locker);
+    assert.equal((await db.siteContent.findUnique({ where: { key: "np_shipment_v1_np_warehouse" } })).value.includes("Fixture Branch East"), true);
+    assert.equal(await shipmentSettings({ action: "origin", selection: defaultBranch }), 200);
+    assert.equal(held.novaPoshtaAttemptDetails.origin.point, "Fixture Branch East");
+    assert.equal(held.deliveryMethod, ready.deliveryMethod);
+    assert.equal(held.novaPoshtaBranchRef, ready.novaPoshtaBranchRef);
+    assert.equal(held.customerId, ready.customerId);
     assert.equal(held.novaPoshtaError, "NP_WAYBILL_REVIEW");
     assert.equal(held.novaPoshtaAttemptDetails.diagnostic.classification, "providerFailure");
     assert.doesNotMatch(JSON.stringify(held.novaPoshtaAttemptDetails), /Synthetic Fixture|380501234567|ops02-mock-only/);
@@ -551,11 +650,13 @@ export async function runCase(id, browser) {
     await textIncludes("Parcel measurements are missing.", "#admin-content");
     await textIncludes("The carrier adjusted the weight.", "#admin-content");
     await textIncludes("20000200226", "#admin-content");
-    await browser.capture("np-02", "en-desktop-diagnostics", "#admin-content details[open]");
+    await browser.capture("np-02e", "en-desktop-diagnostics", "#admin-content details[open]");
     assert.equal(await evaluate("document.querySelector('#admin-content').innerText.includes('ops02-mock-only')"), false);
     assert.equal((await create(held)).status, 409);
     const sent = saves().at(-1);
     assert.equal(sent.RecipientWarehouseRef, locker);
+    assert.equal(sent.SenderAddress, snapshot.snapshot.origin.pointRef);
+    assert.notEqual(sent.SenderAddress, defaultBranch.pointRef);
     assert.equal(sent.RecipientContactName, held.customerName);
     assert.equal(sent.CityRecipient, undefined);
     assert.equal(sent.BackwardDeliveryData, undefined);
@@ -586,7 +687,8 @@ export async function runCase(id, browser) {
     assert.equal((await recover(held, { ...check, action: "attach" })).status, 409);
     await until(() => mailCount() === 2, "single mock notification for attached waybill");
     const copied = await make("920014", { novaPoshtaError: "NP_WAYBILL_REVIEW" });
-    put({ document: { ...found, Description: "3D printed goods " + copied.number } });
+    put({ document: { ...found, SenderAddress: saves()[0].SenderAddress, CitySender: saves()[0].CitySender,
+      Description: "3D printed goods " + copied.number } });
     assert.equal((await recover(copied, { ...check, action: "attach" })).data.error, "duplicate");
     assert.equal((await readOrder(held)).paymentStatus, "PAID");
     assert.equal((await readOrder(held)).paidAt.getTime(), legacy.paidAt.getTime());
@@ -601,7 +703,8 @@ export async function runCase(id, browser) {
     await until(async () => (await readOrder(cod)).novaPoshtaError === "NP_WAYBILL_REVIEW", "active claim");
     const active = await readOrder(cod);
     assert.equal(active.novaPoshtaAttemptFinishedAt, null);
-    assert.equal((await create(cod)).status, 409);
+    assert.equal((await create(cod, { revision: cod.recipientRevision, packaging,
+      origin: { choice: "selected", selection: defaultBranch }, rememberOrigin: true })).status, 409);
     assert.equal((await recover(active, ticket)).status, 409);
     assert.equal((await evaluate("window.np02Request")).status, 502);
     const timedOut = await readOrder(cod);
@@ -635,9 +738,13 @@ export async function runCase(id, browser) {
     const history = await db.orderWaybillRecovery.findMany({ orderBy: { createdAt: "asc" } });
     assert.deepEqual(history.map(row => row.action), ["unlock", "attach", "unlock"]);
     assert.ok(history.every(row => row.adminId === "admin"));
-    assert.equal(history[0].evidence.caseReference, "NP-000420");
+    assert.equal(history[0].evidence.recordReference, "AUDIT-0042");
+    assert.equal(history[0].evidence.caseReference, undefined);
+    const proofOfOrigin = await db.orderWaybillAttempt.findUniqueOrThrow({ where: { id: held.novaPoshtaAttemptId } });
+    assert.deepEqual(proofOfOrigin.snapshot, snapshot.snapshot);
     const noAuth = await fetch(origin + "/api/admin/orders/" + observed.id + "/recover-ttn", { method: "POST", headers: { origin } });
     assert.equal(noAuth.status, 401);
+    assert.equal((await fetch(origin + "/api/admin/shipment-settings", { method: "POST", headers: { origin } })).status, 401);
     const { cookies } = await send("Network.getCookies", { urls: [origin] });
     const adminCookie = cookies.find(cookie => cookie.name.endsWith("authjs.session-token") && !cookie.name.includes("customer"));
     assert.ok(adminCookie);
@@ -645,6 +752,7 @@ export async function runCase(id, browser) {
     await signIn(customer.email, password);
     await go("/account/orders/" + held.id);
     assert.equal((await recover(observed, ticket)).status, 401);
+    assert.equal(await shipmentSettings({ action: "preferred", method: "np_warehouse" }), 401);
     assert.equal(await evaluate("document.body.innerText.includes('20000200226')"), false);
     assert.equal((await readOrder(cancelled)).status, "CANCELLED");
     assert.equal(mailCount(), 2);
