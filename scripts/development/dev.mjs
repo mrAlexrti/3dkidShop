@@ -18,6 +18,7 @@ const next = join(root, "node_modules", "next", "dist", "bin", "next");
 const preload = join(devFiles, "sandbox.cjs").replaceAll("\\", "/");
 const cartRelease = "ux-09-10-customer-cart";
 const cartSha = "64a946df5ff64ff25a2af3ab840c41ec99507f45be5f48faac63a619dacd8187";
+const waybillSha = "3364e76f4b23d82a4db878779cdb92da926a81eba908030f659492bc6e06d141";
 const recipientSha = "f3e2fd8d332b9dbd8e295442987634d81743f870e4b1b5b088e237694dc9a797";
 const sqlLiteral = value => "'" + value.replaceAll("'", "''") + "'";
 const safeEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -153,6 +154,9 @@ function bootstrap(targets) {
     ownerSql(targets, "SELECT to_regclass('public.\"OrderRecipientCorrection\"') IS NULL AS ops02_recipient\n\\gset\n\\if :ops02_recipient\n" +
       "SET finalqa04.reviewed_execution='recipient-audit-reviewed';\n" +
       artifact(join(releases, "final-qa-fix-04-recipient.sql"), recipientSha, releases) + "\n\\endif");
+    ownerSql(targets, "SELECT to_regclass('public.\"OrderWaybillRecovery\"') IS NULL AS ops02_waybill\n\\gset\n\\if :ops02_waybill\n" +
+      "SET np02.reviewed_execution='waybill-recovery-reviewed';\n" +
+      artifact(join(releases, "np-02-waybill.sql"), waybillSha, releases) + "\n\\endif");
   }
   verify(targets);
 }

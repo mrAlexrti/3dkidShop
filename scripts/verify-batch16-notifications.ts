@@ -82,6 +82,12 @@ async function verify() {
       "next/link": { default: (props: React.AnchorHTMLAttributes<HTMLAnchorElement>) => React.createElement("a", props), __esModule: true },
       "next/navigation": { notFound: () => { throw new Error("UNEXPECTED_NOT_FOUND"); } },
       "@/components/admin/create-ttn-button": { CreateTtnButton: () => null },
+      "@/components/admin/waybill-recovery": { WaybillRecovery: () => null },
+      "@/components/admin/waybill-attempt-details": { WaybillAttemptDetails: () => null },
+      "@/components/admin/order-recipient-editor": { OrderRecipientEditor: () => null },
+      "@/lib/order-recipient": { canEditOrderRecipient: () => false, orderContactEmail: () => "" },
+      "@/lib/np-waybill-reconciliation": { storedAttempt: () => ({ success: false }) },
+      "@/lib/server-env": { readServerEnv: () => "" },
       "@/components/admin/order-status-select": { OrderStatusSelect: () => null },
       "@/components/admin/take-order-into-work-button": { TakeOrderIntoWorkButton: () => null },
       "@/components/admin/order-status-summary": summary,
@@ -242,16 +248,20 @@ async function verify() {
   // repeated request for an existing TTN neither creates nor notifies again.
   const shipmentOrder = { ...base, status: "PENDING", novaPoshtaTtn: null, novaPoshtaError: null, deliveryMethod: "np_warehouse" } as unknown as Order;
   let shipmentCreates = 0; let shipmentNotifications = 0; let admin = false;
-  const ttnRoute = sourceModule<{ POST(req: Request, context: { params: Promise<{ id: string }> }): Promise<Response> }>("src/app/api/admin/orders/[id]/create-ttn/route.ts", {
-    "next/server": { NextResponse }, "@/lib/auth": { auth: async () => ({ user: { role: admin ? "ADMIN" : "MANAGER" } }) },
+  const shippingAdmin = sourceModule<typeof import("../src/lib/np-waybill-admin")>("src/lib/np-waybill-admin.ts", {
+    "next/server": { NextResponse },
+    "@/lib/auth": { auth: async () => ({ user: { id: "synthetic-admin", role: admin ? "ADMIN" : "MANAGER" } }) },
     "@/lib/server-env": { readServerEnv: () => "http://localhost" },
     "@/lib/notifications/orders": { emitOrderEvents: async (before: Order, after: Order) => {
       assert.deepEqual(events.notificationEvents(before, after), ["DELIVERY_TTN_CREATED"]); shipmentNotifications++;
     } },
+  });
+  const ttnRoute = sourceModule<{ POST(req: Request, context: { params: Promise<{ id: string }> }): Promise<Response> }>("src/app/api/admin/orders/[id]/create-ttn/route.ts", {
+    "next/server": { NextResponse }, "node:crypto": { randomUUID: () => "synthetic-attempt" },
+    "@/lib/np-waybill-admin": shippingAdmin,
+    "@/lib/np-waybill-request": { prepareNovaPoshtaWaybill: () => ({ success: true, request: { association: {} } }) },
     "@/lib/novaposhta": {
-      validateNovaPoshtaConfig: () => ({ missingFields: [] }),
-      validateWaybillOrder: () => [],
-      createNovaPoshtaWaybill: async () => { shipmentCreates++; return { success: true, ttn: ttn.novaPoshtaTtn, ref: "isolated-ref" }; },
+      createNovaPoshtaWaybill: async () => { shipmentCreates++; return { success: true, ttn: ttn.novaPoshtaTtn, ref: "isolated-ref", response: {} }; },
     },
     "@/lib/payments/acceptance": acceptance, "@/lib/prisma": { prisma: { order: {
       findUnique: async () => ({ ...shipmentOrder }),
@@ -268,7 +278,7 @@ async function verify() {
   admin = true;
   assert.equal((await createShipment()).status, 200); assert.equal(shipmentOrder.status, "PENDING");
   assert.equal((await createShipment()).status, 200); assert.equal(shipmentCreates, 1); assert.equal(shipmentNotifications, 1);
-  shipmentOrder.novaPoshtaTtn = null;
+  Object.assign(shipmentOrder, { novaPoshtaTtn: null, novaPoshtaTtnRef: null, novaPoshtaCreatedAt: null });
   const racedShipments = await Promise.all([createShipment(), createShipment()]);
   assert.deepEqual(racedShipments.map((response) => response.status).sort(), [200, 409]);
   assert.equal(shipmentNotifications, 2, "Only the winning TTN persistence emits, including overlapping requests.");

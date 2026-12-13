@@ -470,6 +470,189 @@ export async function runCase(id, browser) {
     return pass("Authenticated bilingual admin controls used only stored references and fixture lookup methods. Full refund and exact COD changed confirmed collections once, delivered and mismatched COD did not, and repeats preserved history.");
   }
 
+  if (id === "NP-WAYBILL") {
+    const directory = process.env.BATCH19_QA_DIRECTORY;
+    const put = (scenario) => writeFileSync(join(directory, "np02-scenario.json"), JSON.stringify(scenario));
+    const saves = () => readFileSync(join(directory, "np02-saves.ndjson"), "utf8").trim().split("\n").filter(Boolean).map(JSON.parse);
+    writeFileSync(join(directory, "np02-saves.ndjson"), "");
+    await localized(390, "ua");
+    await admin();
+    const customer = await createCustomer("recovery");
+    const city = "db5c88f0-391c-11dd-90d9-001a92567626";
+    const locker = "14e60d67-9082-11ef-98f8-d4f5ef0df2b9";
+    const base = {
+      status: "PROCESSING", checkoutAcceptance: "ACCEPTED", customerName: "Synthetic Fixture",
+      customerFirstName: "Synthetic", customerLastName: "Fixture", customerPhone: "380501234567",
+      customerId: customer.id, customerEmail: customer.email, shippingAddress: "Fixture locker 47081", city: "Dnipro", postalCode: locker,
+      novaPoshtaCityRef: city, novaPoshtaBranchRef: locker, novaPoshtaCity: "м. Дніпро", novaPoshtaBranch: "Locker 47081",
+      paymentMethod: "Monobank", paymentStatus: "PAID", paymentProvider: "mono", paidAt: new Date(),
+      deliveryMethod: "np_parcel_locker", total: 275, subtotal: 275, recipientRevision: 1,
+    };
+    const make = (number, changes = {}) => db.order.create({ data: { ...base, number, ...changes } });
+    const readOrder = row => db.order.findUniqueOrThrow({ where: { id: row.id } });
+    const packaging = { weight: 0.6, length: 16, width: 14, height: 9 };
+    const query = (row, route, input, headers = {}) => "(async () => {" +
+      "const r = await fetch(" + JSON.stringify("/api/admin/orders/" + row.id + "/" + route) +
+      ",{method:'POST',headers:" + JSON.stringify({ "Content-Type": "application/json", ...headers }) +
+      ",body:" + JSON.stringify(JSON.stringify(input)) + "});return {status:r.status,data:await r.json()};})()";
+    const create = (row, body = { revision: row.recipientRevision, packaging }) => evaluate(query(row, "create-ttn", body));
+    const recover = (row, evidence) => evaluate(query(row, "recover-ttn", {
+      revision: row.recipientRevision, attemptId: row.novaPoshtaAttemptId, ...evidence,
+    }));
+    const success = (suffix) => ({
+      success: true, data: [{ IntDocNumber: "990000000000" + suffix, Ref: "00000000-0000-4000-8000-0000000000" + suffix }],
+    });
+    const ticket = {
+      action: "unlock", caseReference: "NP-000420", reason: "confirmedNotCreated", noPendingSave: true, cabinetChecked: true,
+    };
+
+    const settingsKey = "notification_settings_v1";
+    const settings = await db.siteContent.findUnique({ where: { key: settingsKey } });
+    const value = JSON.stringify({ telegram: { DELIVERY_TTN_CREATED: false }, email: { DELIVERY_TTN_CREATED: true } });
+    await db.siteContent.upsert({ where: { key: settingsKey }, create: { key: settingsKey, value }, update: { value } });
+    const mailCount = () => browser.currentMail().filter(mail => mail.to === customer.email).length;
+    const branch = await make("920003", { deliveryMethod: "np_warehouse", total: 180, subtotal: 180,
+      novaPoshtaCityRef: "db5c8911-391c-11dd-90d9-001a92567626", novaPoshtaBranchRef: "2bb8cee8-e1c2-11e3-8c4a-0050568002cf" });
+    const legacy = await make("920004", { novaPoshtaError: "NP_WAYBILL_REVIEW" });
+    const cancelled = await make("920005", { status: "CANCELLED", paymentProvider: null, paymentStatus: null, paidAt: null, paymentMethod: "Накладений платіж" });
+    assert.equal((await create(cancelled)).status, 409);
+    put({ response: success("83") });
+    assert.equal((await create(branch)).status, 200);
+    assert.equal((await create(branch)).data.alreadyCreated, true);
+    assert.equal(saves().length, 1);
+    assert.equal(mailCount(), 1);
+    assert.equal(saves()[0].ServiceType, "WarehouseWarehouse");
+    assert.equal(saves()[0].RecipientAddress, branch.novaPoshtaBranchRef);
+    assert.equal(saves()[0].OptionsSeat, undefined);
+
+    await go("/admin/orders/" + legacy.id);
+    await textIncludes("Попередня спроба потребує звірки", "#admin-content");
+    await textIncludes("Підтвердити відсутність ТТН та розблокувати", "#admin-content");
+    await browser.capture("np-02", "uk-mobile-unlock", '#admin-content form:has(input[name="noPendingSave"])');
+    assert.equal((await recover(legacy, { ...ticket, noPendingSave: false })).status, 400);
+    const [unlockOne, unlockTwo] = await Promise.all([recover(legacy, ticket), recover(legacy, ticket)]);
+    assert.deepEqual([unlockOne.status, unlockTwo.status].sort(), [200, 409]);
+    assert.equal(saves().length, 1);
+    const ready = await readOrder(legacy);
+    assert.equal(ready.recipientRevision, 2);
+    assert.equal(ready.novaPoshtaError, null);
+    assert.equal((await create(ready, { revision: 1, packaging })).status, 409);
+    assert.equal((await create(ready, { revision: 2, packaging: { ...packaging, width: 41 } })).data.error, "NP_PACKAGING_REQUIRED");
+    assert.equal((await readOrder(ready)).novaPoshtaAttemptId, null);
+
+    put({ response: { success: false, data: [], errors: ["OptionsSeat is empty", "Synthetic Fixture 380501234567 ops02-mock-only"], errorCodes: ["20000200226"], warnings: ["Weight is changed"], warningCodes: ["30000200881"] } });
+    assert.equal((await create(ready)).status, 502);
+    const held = await readOrder(ready);
+    assert.equal(held.novaPoshtaError, "NP_WAYBILL_REVIEW");
+    assert.equal(held.novaPoshtaAttemptDetails.diagnostic.classification, "providerFailure");
+    assert.doesNotMatch(JSON.stringify(held.novaPoshtaAttemptDetails), /Synthetic Fixture|380501234567|ops02-mock-only/);
+    await localized(1280, "en");
+    await go("/admin/orders/" + held.id);
+    await textIncludes("Parcel measurements are missing.", "#admin-content");
+    await textIncludes("The carrier adjusted the weight.", "#admin-content");
+    await textIncludes("20000200226", "#admin-content");
+    await browser.capture("np-02", "en-desktop-diagnostics", "#admin-content details[open]");
+    assert.equal(await evaluate("document.querySelector('#admin-content').innerText.includes('ops02-mock-only')"), false);
+    assert.equal((await create(held)).status, 409);
+    const sent = saves().at(-1);
+    assert.equal(sent.RecipientWarehouseRef, locker);
+    assert.equal(sent.RecipientContactName, held.customerName);
+    assert.equal(sent.CityRecipient, undefined);
+    assert.equal(sent.BackwardDeliveryData, undefined);
+    assert.equal(sent.AfterpaymentOnGoodsCost, undefined);
+    assert.deepEqual(sent.OptionsSeat, [{ weight: "0.6", volumetricLength: "16", volumetricWidth: "14", volumetricHeight: "9" }]);
+    assert.equal(sent.InfoRegClientBarcodes, held.novaPoshtaAttemptId);
+
+    const formatDate = (date, locale) => new Intl.DateTimeFormat(locale, { timeZone: "Europe/Kyiv" }).format(date);
+    const yyyyMmDd = formatDate(new Date(), "uk-UA").split(".").reverse().join("-");
+    const found = { ...success("84").data[0], Description: sent.Description, InfoRegClientBarcodes: sent.InfoRegClientBarcodes,
+      Sender: sent.Sender, CitySender: sent.CitySender, SenderAddress: sent.SenderAddress,
+      CityRecipient: city, RecipientAddress: locker, RecipientContactName: "Fixture Synthetic",
+      RecipientsPhone: base.customerPhone, Cost: "275", PayerType: "Recipient", PaymentMethod: "Cash",
+      Redelivery: "0", AfterpaymentOnGoodsCost: "0.00", StateName: "Created", EWDateCreated: formatDate(new Date(), "uk-UA") + " 12:00:00",
+    };
+    const check = { action: "check", ttn: found.IntDocNumber, day: yyyyMmDd, page: 1 };
+    assert.equal((await recover(held, check)).data.error, "notFound");
+    put({ document: { ...found, Cost: "274" } });
+    assert.equal((await recover(held, { ...check, action: "attach" })).data.error, "unverified");
+    put({ document: found });
+    await go("/admin/orders/" + held.id);
+    await fill('#admin-content input[name="ttn"]', found.IntDocNumber);
+    await fill('#admin-content input[name="day"]', yyyyMmDd);
+    await clickLabel("Check for a waybill", "#admin-content button");
+    await textIncludes("The waybill matches this order.", "#admin-content");
+    await clickLabel("Attach existing waybill", "#admin-content button");
+    await until(async () => (await readOrder(held)).novaPoshtaTtn === found.IntDocNumber, "saved reconciled TTN");
+    assert.equal((await recover(held, { ...check, action: "attach" })).status, 409);
+    await until(() => mailCount() === 2, "single mock notification for attached waybill");
+    const copied = await make("920014", { novaPoshtaError: "NP_WAYBILL_REVIEW" });
+    put({ document: { ...found, Description: "3D printed goods " + copied.number } });
+    assert.equal((await recover(copied, { ...check, action: "attach" })).data.error, "duplicate");
+    assert.equal((await readOrder(held)).paymentStatus, "PAID");
+    assert.equal((await readOrder(held)).paidAt.getTime(), legacy.paidAt.getTime());
+
+    const cod = await make("920015", { paymentProvider: null, paymentStatus: null, paidAt: null, paymentMethod: "Накладений платіж" });
+    put({ response: { success: false, data: [], errors: ["API key is invalid"] } });
+    assert.equal((await create(cod)).data.error, "NP_WAYBILL_REJECTED");
+    assert.equal((await readOrder(cod)).novaPoshtaError, "NP_WAYBILL_REJECTED");
+    assert.equal(saves().at(-1).BackwardDeliveryData[0].RedeliveryString, "275.00");
+    put({ timeout: true, delay: 2500 });
+    await evaluate("void (window.np02Request = " + query(cod, "create-ttn", { revision: cod.recipientRevision, packaging }) + ")");
+    await until(async () => (await readOrder(cod)).novaPoshtaError === "NP_WAYBILL_REVIEW", "active claim");
+    const active = await readOrder(cod);
+    assert.equal(active.novaPoshtaAttemptFinishedAt, null);
+    assert.equal((await create(cod)).status, 409);
+    assert.equal((await recover(active, ticket)).status, 409);
+    assert.equal((await evaluate("window.np02Request")).status, 502);
+    const timedOut = await readOrder(cod);
+    assert.equal(timedOut.novaPoshtaAttemptDetails.diagnostic.classification, "timeout");
+    assert.equal((await recover(timedOut, ticket)).status, 200);
+    assert.equal((await recover(timedOut, ticket)).status, 409);
+
+    for (const [number, outcome, classification] of [
+      ["920016", { badJson: true }, "invalidResponse"],
+      ["920017", { response: { success: true, data: [{ IntDocNumber: "99000000000085" }] } }, "incompleteSuccess"],
+      ["920018", { http: 400, response: { success: false, data: [], errors: ["API key is invalid"] } }, "providerFailure"],
+    ]) {
+      const order = await make(number);
+      put(outcome);
+      assert.equal((await create(order)).status, 502);
+      assert.equal((await readOrder(order)).novaPoshtaAttemptDetails.diagnostic.classification, classification);
+      assert.equal((await create(order)).status, 409);
+    }
+
+    const unsaved = await make("920019");
+    await db.$executeRawUnsafe("CREATE FUNCTION qa_fail_np02() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF new.number='920019' AND new.\"novaPoshtaTtn\" IS NOT NULL THEN RAISE EXCEPTION 'synthetic write failure'; END IF; RETURN new; END; $$");
+    await db.$executeRawUnsafe("CREATE TRIGGER qa_fail_np02 BEFORE UPDATE ON public.\"Order\" FOR EACH ROW EXECUTE FUNCTION qa_fail_np02()");
+    put({ response: success("86") });
+    assert.equal((await create(unsaved)).status, 409);
+    const observed = await readOrder(unsaved);
+    assert.equal(observed.novaPoshtaAttemptDetails.observedTtn, "99000000000086");
+    assert.equal(observed.novaPoshtaAttemptDetails.diagnostic.classification, "persistence");
+    assert.equal((await create(observed)).status, 409);
+    assert.equal((await recover(observed, ticket)).data.error, "documentObserved");
+
+    const history = await db.orderWaybillRecovery.findMany({ orderBy: { createdAt: "asc" } });
+    assert.deepEqual(history.map(row => row.action), ["unlock", "attach", "unlock"]);
+    assert.ok(history.every(row => row.adminId === "admin"));
+    assert.equal(history[0].evidence.caseReference, "NP-000420");
+    const noAuth = await fetch(origin + "/api/admin/orders/" + observed.id + "/recover-ttn", { method: "POST", headers: { origin } });
+    assert.equal(noAuth.status, 401);
+    const { cookies } = await send("Network.getCookies", { urls: [origin] });
+    const adminCookie = cookies.find(cookie => cookie.name.endsWith("authjs.session-token") && !cookie.name.includes("customer"));
+    assert.ok(adminCookie);
+    await send("Network.deleteCookies", { name: adminCookie.name, url: origin });
+    await signIn(customer.email, password);
+    await go("/account/orders/" + held.id);
+    assert.equal((await recover(observed, ticket)).status, 401);
+    assert.equal(await evaluate("document.body.innerText.includes('20000200226')"), false);
+    assert.equal((await readOrder(cancelled)).status, "CANCELLED");
+    assert.equal(mailCount(), 2);
+    if (settings) await db.siteContent.update({ where: { key: settingsKey }, data: { value: settings.value } });
+    else await db.siteContent.delete({ where: { key: settingsKey } });
+    return pass("Bilingual isolated waybill workflow, preflight, branch and parcel locker payloads, COD, rejection, ambiguous and persistence failures, duplicate and active claim protection, verified attach, explicit legacy recovery, restricted audit and payment preservation.");
+  }
+
   if (id === "ADMIN-RECIPIENT") {
     const recipientInput = name => `#admin-content input[name="${name}"]`;
     const adminClick = label => clickLabel(label, "#admin-content button");
@@ -601,7 +784,7 @@ export async function runCase(id, browser) {
     await adminClick("Edit");
     await fill(recipientInput("customerName"), "Racing");
     const waybillPath = "/api/admin/orders/" + fixture.id + "/create-ttn";
-    await evaluate(`void (window.recipientWaybill = fetch(${JSON.stringify(waybillPath)}, { method: "POST" }).then(r => r.status))`);
+    await evaluate(`void (window.recipientWaybill = fetch(${JSON.stringify(waybillPath)}, { method: "POST", body: JSON.stringify({ revision: 2, packaging: {weight: 0.5, length: 15, width: 12, height: 5} }) }).then(r => r.status))`);
     await until(async () => (await getOrder()).novaPoshtaError === "NP_WAYBILL_REVIEW", "waybill claim persisted");
     await adminClick("Save changes");
     await textIncludes("This order can no longer be edited.", "#admin-content form [role=alert]");
@@ -609,8 +792,8 @@ export async function runCase(id, browser) {
     const sent = JSON.parse(readFileSync(join(process.env.BATCH19_QA_DIRECTORY, "recipient-waybill.json"), "utf8"));
     assert.equal(sent.RecipientName, "Corrected Recipient");
     assert.equal(sent.RecipientsPhone, "380501112222");
-    assert.equal(sent.CityRecipient, saved.novaPoshtaCityRef);
-    assert.equal(sent.RecipientAddress, saved.novaPoshtaBranchRef);
+    assert.equal(sent.RecipientWarehouseRef, saved.novaPoshtaBranchRef);
+    assert.equal(sent.OptionsSeat[0].volumetricLength, "15");
     assert.equal(sent.Cost, "100.00");
     assert.equal((await history()).length, 2);
     assert.equal((await getOrder()).customerName, saved.customerName);

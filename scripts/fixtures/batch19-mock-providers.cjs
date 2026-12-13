@@ -89,6 +89,23 @@ globalThis.fetch = async (input, init) => {
   }
   if (url === "https://api.novaposhta.ua/v2.0/json/" && process.env.NP_API_KEY === "ops02-mock-only") {
     const { apiKey, modelName, calledMethod, methodProperties } = JSON.parse(init?.body ?? await input.text());
+    if (process.env.BATCH19_WAYBILL_FIXTURE === "1" && apiKey === "ops02-mock-only" && modelName === "InternetDocument" &&
+        (calledMethod !== "save" || / 920\d{3}$/.test(methodProperties.Description))) {
+      const fixture = JSON.parse(readFileSync(fixturePath("np02-scenario.json"), "utf8"));
+      if (calledMethod === "getDocumentList") {
+        return Response.json({ success: true, data: fixture.document ? [fixture.document] : [] });
+      }
+      if (calledMethod === "getDocument") {
+        return Response.json({ success: true, data: fixture.document?.Ref === methodProperties.Ref ? [fixture.document] : [] });
+      }
+      if (calledMethod === "save") {
+        appendFileSync(fixturePath("np02-saves.ndjson"), JSON.stringify(methodProperties) + "\n");
+        if (fixture.delay) await new Promise(resolve => setTimeout(resolve, fixture.delay));
+        if (fixture.timeout) throw new DOMException("Synthetic timeout", "TimeoutError");
+        if (fixture.badJson) return new Response("not JSON");
+        return Response.json(fixture.response, { status: fixture.http ?? 200 });
+      }
+    }
     if ((notificationFixture || recipientFixture) && apiKey === "ops02-mock-only" && modelName === "InternetDocument" && calledMethod === "save") {
       if (recipientFixture && methodProperties.RecipientName === "Corrected Recipient") {
         appendFileSync(fixturePath("recipient-waybill.json"), JSON.stringify(methodProperties));

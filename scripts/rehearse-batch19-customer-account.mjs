@@ -51,7 +51,7 @@ const env = { ...safeEnv, DATABASE_URL: "postgresql://unused@127.0.0.1:1/unused"
   ADMIN_PASSWORD_HASH: bcrypt.hashSync("isolated-admin-password", "$2a$10$......................"), BATCH19_MAIL_LOG: join(directory, "mail.ndjson"),
   BATCH19_QA_DIRECTORY: directory, BATCH19_QA_MARKER: marker, VERCEL: "", VERCEL_ENV: "" };
 env.PGSSLMODE = "disable";
-if (qaCases.some(id => id.startsWith("DEL-") || ["UX-15-16", "FINAL-RECONCILIATION", "NOTIFICATION-FINAL", "ADMIN-RECIPIENT"].includes(id))) env.NP_API_KEY = "ops02-mock-only";
+if (qaCases.some(id => id.startsWith("DEL-") || ["UX-15-16", "FINAL-RECONCILIATION", "NOTIFICATION-FINAL", "ADMIN-RECIPIENT", "NP-WAYBILL"].includes(id))) env.NP_API_KEY = "ops02-mock-only";
 if (qaCases.includes("NOTIFICATION-FINAL")) {
   Object.assign(env, {
     BATCH19_NOTIFICATION_FIXTURE: "1", ONLINE_PAYMENT_MODE: "live", SITE_URL: "https://checkout.example.test",
@@ -60,8 +60,15 @@ if (qaCases.includes("NOTIFICATION-FINAL")) {
     NP_SENDER_ADDRESS_REF: "local-mock-only", NP_SENDER_PHONE: "0500000000",
   });
 }
+if (qaCases.includes("NP-WAYBILL") || qaCases.includes("ADMIN-RECIPIENT")) {
+  Object.assign(env, {
+    NP_LOCKER_PAYER_TYPE: "Recipient", NP_LOCKER_PAYMENT_METHOD: "Cash", NP_LOCKER_COD_MODE: "money-transfer",
+    NP_LEGACY_RECOVERY_ENABLED: "1",
+  });
+}
+if (qaCases.includes("NP-WAYBILL")) env.BATCH19_WAYBILL_FIXTURE = "1";
 if (qaCases.includes("ADMIN-RECIPIENT")) env.BATCH19_RECIPIENT_FIXTURE = "1";
-if (qaCases.includes("ADMIN-RECIPIENT") && !qaCases.includes("NOTIFICATION-FINAL")) {
+if (qaCases.some(id => ["ADMIN-RECIPIENT", "NP-WAYBILL"].includes(id)) && !qaCases.includes("NOTIFICATION-FINAL")) {
   Object.assign(env, {
     NP_SENDER_REF: "local-mock-only", NP_CONTACT_SENDER_REF: "local-mock-only", NP_SENDER_CITY_REF: "local-mock-only",
     NP_SENDER_ADDRESS_REF: "local-mock-only", NP_SENDER_PHONE: "0500000000",
@@ -216,6 +223,13 @@ try {
   await assert.rejects(sql(["-c", 'SET ROLE app_3dkid; SELECT changes FROM public."OrderRecipientCorrection"']), /permission denied/);
   await assert.rejects(sql(["-c", 'SET ROLE app_3dkid; UPDATE public."OrderRecipientCorrection" SET changes = NULL']), /permission denied/);
   await assert.rejects(sql(["-c", 'SET ROLE app_3dkid; DELETE FROM public."OrderRecipientCorrection"']), /permission denied/);
+  const waybillMigration = "docs/release/np-02-waybill.sql";
+  await assert.rejects(file(waybillMigration), /NP02_REVIEW_OR_BASELINE_GUARD_MISSING/);
+  await file(waybillMigration, ["-c", "SET np02.reviewed_execution='waybill-recovery-reviewed'"]);
+  for (const command of ['SELECT evidence FROM public."OrderWaybillRecovery"',
+    'UPDATE public."OrderWaybillRecovery" SET evidence = NULL', 'DELETE FROM public."OrderWaybillRecovery"']) {
+    await assert.rejects(sql(["-c", "SET ROLE app_3dkid; " + command]), /permission denied/);
+  }
   const drift = await run(process.execPath, [prisma, "migrate", "diff", "--from-url", ownerUrl, "--to-schema-datamodel", resolve("prisma/schema.prisma"), "--script"]);
   assert.match(drift, /This is an empty migration/);
   if (cartProfile || perfLabel) {

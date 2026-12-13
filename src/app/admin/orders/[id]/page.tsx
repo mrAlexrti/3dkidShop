@@ -4,7 +4,11 @@ import Link from "next/link";
 import { requireAdmin } from "@/lib/actions/require-admin";
 import { notFound } from "next/navigation";
 import { CreateTtnButton } from "@/components/admin/create-ttn-button";
-import { NP_WAYBILL_REVIEW } from "@/lib/np-shipment";
+import { canCreateShipment, isPickupShipment, shipmentState } from "@/lib/np-shipment";
+import { WaybillRecovery } from "@/components/admin/waybill-recovery";
+import { WaybillAttemptDetails } from "@/components/admin/waybill-attempt-details";
+import { readServerEnv } from "@/lib/server-env";
+import { storedAttempt } from "@/lib/np-waybill-reconciliation";
 import { isProviderRef } from "@/lib/np-warehouse-types";
 import { OrderStatusSelect } from "@/components/admin/order-status-select";
 import { TakeOrderIntoWorkButton } from "@/components/admin/take-order-into-work-button";
@@ -29,13 +33,6 @@ function safeOptionLabel(optionsJson: string | null) {
   return orderSizeLabel(optionsJson) || "—";
 }
 
-function deliveryTypeLabel(value: string | null) {
-  if (value === "np_warehouse") return "Відділення Нової Пошти";
-  if (value === "np_parcel_locker") return "Поштомат Нової Пошти";
-  if (value === "np_courier") return "Кур'єр Нової Пошти";
-  return value || "—";
-}
-
 export default async function AdminOrderDetailPage({ params }: { params: Promise<{ id: string }> }) {
   await requireAdmin();
   const { id } = await params;
@@ -50,13 +47,20 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
   if (!order || !isOperationalOrder(order)) notFound();
 
   const hasNovaPoshtaDelivery = order.deliveryMethod?.startsWith("np_") ?? false;
-  const needsWaybillReview = order.novaPoshtaError === NP_WAYBILL_REVIEW;
+  const shipmentCopy = translations[locale].waybillRecovery;
+  const labels = shipmentCopy.labels;
+  const destinations = { np_warehouse: labels.branch, np_parcel_locker: labels.locker, np_courier: labels.courier };
+  const method = order.deliveryMethod;
+  const deliveryLabel = method && Object.hasOwn(destinations, method) ? destinations[method as keyof typeof destinations] : method || "—";
+  const state = shipmentState(order);
+  const attempt = storedAttempt(order.novaPoshtaAttemptDetails);
+  const canEditRecipient = canEditOrderRecipient(order);
+  const mayManageShipment = canCreateShipment(order);
   const hasPickupRefs = isProviderRef(order.novaPoshtaCityRef) && isProviderRef(order.novaPoshtaBranchRef);
-  const pickupDelivery = order.deliveryMethod === "np_warehouse" || order.deliveryMethod === "np_parcel_locker";
+  const pickupDelivery = isPickupShipment(order.deliveryMethod);
   const [legacyFirstName, ...legacyLastName] = order.customerName.trim().split(/\s+/);
   const email = orderContactEmail(order);
-  const canCreateTtn = pickupDelivery && hasPickupRefs && !order.novaPoshtaTtn && !needsWaybillReview &&
-    order.status !== "CANCELLED" && (!order.paymentProvider || (order.paymentStatus === "PAID" && !!order.paidAt));
+  const canCreateTtn = mayManageShipment && hasPickupRefs && (state === "ready" || state === "rejected");
   const trackingUrl = order.novaPoshtaTtn
     ? `https://novaposhta.ua/tracking/?cargo_number=${encodeURIComponent(order.novaPoshtaTtn)}`
     : null;
@@ -120,7 +124,7 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
 
         <div className="min-w-0 space-y-6 [overflow-wrap:anywhere]">
           <div className="glass rounded-xl2 p-4 shadow-soft sm:p-6">
-            {canEditOrderRecipient(order) ? <OrderRecipientEditor id={order.id} revision={order.recipientRevision} locale={locale}
+            {canEditRecipient ? <OrderRecipientEditor id={order.id} revision={order.recipientRevision} locale={locale}
               firstName={order.customerFirstName ?? legacyFirstName} lastName={order.customerLastName ?? legacyLastName.join(" ")}
               phone={order.customerPhone} email={email} pickup={pickupDelivery && order.shippingCost.isZero() && order.total.equals(order.subtotal) ? {
                 method: order.deliveryMethod as "np_warehouse" | "np_parcel_locker",
@@ -140,21 +144,21 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
 
           <div className="glass rounded-xl2 p-4 shadow-soft sm:p-6">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 lg:flex-nowrap">
-              <h2 className="font-display text-lg">Нова Пошта</h2>
-              {order.novaPoshtaTtn && <span className="rounded-full bg-green-100 px-3 py-1 text-xs font-semibold text-green-700">ТТН створена</span>}
+              <h2 className="font-display text-lg">{shipmentCopy.title}</h2>
+              {order.novaPoshtaTtn && <span className="rounded-full bg-green-100 px-3 py-1 text-xs font-semibold text-green-700">{shipmentCopy.states.created}</span>}
             </div>
 
             <dl className="space-y-2 text-sm">
-              <div><dt className="text-ink/50">Тип доставки</dt><dd>{deliveryTypeLabel(order.deliveryMethod)}</dd></div>
-              <div><dt className="text-ink/50">Місто</dt><dd>{order.novaPoshtaCity || order.city || "—"}</dd></div>
+              <div><dt className="text-ink/50">{labels.type}</dt><dd>{deliveryLabel}</dd></div>
+              <div><dt className="text-ink/50">{labels.city}</dt><dd>{order.novaPoshtaCity || order.city || "—"}</dd></div>
               <div><dt className="text-ink/50">City Ref</dt><dd className="break-all">{order.novaPoshtaCityRef || "—"}</dd></div>
-              <div><dt className="text-ink/50">Відділення / поштомат</dt><dd>{order.novaPoshtaBranch || order.shippingAddress || "—"}</dd></div>
+              <div><dt className="text-ink/50">{labels.pickup}</dt><dd>{order.novaPoshtaBranch || order.shippingAddress || "—"}</dd></div>
               <div><dt className="text-ink/50">Branch Ref</dt><dd className="break-all">{order.novaPoshtaBranchRef || "—"}</dd></div>
               <div><dt className="text-ink/50">{statusCopy.fields.delivery}</dt><dd>{statusLabels(order, locale).delivery}</dd></div>
-              <div><dt className="text-ink/50">Сума післяплати</dt><dd>{order.novaPoshtaCodAmount ? formatPrice(Number(order.novaPoshtaCodAmount)) : "—"}</dd></div>
-              <div><dt className="text-ink/50">Доставлено</dt><dd>{formatManagerDateTime(order.novaPoshtaDeliveredAt, locale)}</dd></div>
-              <div><dt className="text-ink/50">Створено</dt><dd>{formatManagerDateTime(order.novaPoshtaCreatedAt, locale)}</dd></div>
-              <div><dt className="text-ink/50">Остання синхронізація</dt><dd>{formatManagerDateTime(order.novaPoshtaSyncedAt, locale)}</dd></div>
+              <div><dt className="text-ink/50">{labels.cod}</dt><dd>{order.novaPoshtaCodAmount ? formatPrice(Number(order.novaPoshtaCodAmount)) : "—"}</dd></div>
+              <div><dt className="text-ink/50">{labels.delivered}</dt><dd>{formatManagerDateTime(order.novaPoshtaDeliveredAt, locale)}</dd></div>
+              <div><dt className="text-ink/50">{labels.created}</dt><dd>{formatManagerDateTime(order.novaPoshtaCreatedAt, locale)}</dd></div>
+              <div><dt className="text-ink/50">{labels.synced}</dt><dd>{formatManagerDateTime(order.novaPoshtaSyncedAt, locale)}</dd></div>
             </dl>
             <details className="mt-4 text-sm">
               <summary className="cursor-pointer text-ink/60">{statusCopy.providerDetails}</summary>
@@ -181,20 +185,33 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
               <div className="mt-4 space-y-3">
                 {!hasNovaPoshtaDelivery && (
                   <p className="rounded-2xl bg-yellow-50 p-3 text-sm text-yellow-800">
-                    Для цього замовлення не вибрано доставку Новою Поштою.
+                    {labels.none}
                   </p>
                 )}
                 {pickupDelivery && !hasPickupRefs && <p className="text-sm text-ink/60">{statusCopy.waybill.details}</p>}
-                {canCreateTtn && <CreateTtnButton orderId={order.id} locale={locale} />}
+                {pickupDelivery && <>
+                  <dl className="space-y-1 text-sm">
+                    <div><dt className="inline font-medium">{shipmentCopy.state} · </dt><dd className="inline">{shipmentCopy.states[state]}</dd></div>
+                    <div><dt className="inline font-medium">{shipmentCopy.edit} · </dt><dd className="inline">{canEditRecipient ? shipmentCopy.allowed : shipmentCopy.unavailable}</dd></div>
+                    <div><dt className="inline font-medium">{shipmentCopy.createAvailability} · </dt><dd className="inline">{canCreateTtn ? shipmentCopy.allowed : shipmentCopy.unavailable}</dd></div>
+                  </dl>
+                  {state === "inProgress" && <p className="text-sm" role="status">{shipmentCopy.active}</p>}
+                  {(state === "unknown" || state === "legacy") && <p className="text-sm">{statusCopy.waybill.review}</p>}
+                  {state === "legacy" && readServerEnv("NP_LEGACY_RECOVERY_ENABLED") !== "1" && <p className="text-sm">{shipmentCopy.legacy}</p>}
+                  {mayManageShipment && (state === "unknown" || (state === "legacy" && readServerEnv("NP_LEGACY_RECOVERY_ENABLED") === "1")) &&
+                    <WaybillRecovery key={order.recipientRevision} orderId={order.id} locale={locale} revision={order.recipientRevision}
+                      attemptId={order.novaPoshtaAttemptId} observedTtn={attempt.success ? attempt.data.observedTtn : undefined} />}
+                </>}
+                {canCreateTtn && <CreateTtnButton orderId={order.id} locale={locale} revision={order.recipientRevision}
+                  locker={order.deliveryMethod === "np_parcel_locker"} />}
               </div>
             )}
 
-            {order.novaPoshtaError && (
-              <p className="mt-4 rounded-2xl bg-red-50 p-3 text-sm text-red-700">
-                {needsWaybillReview ? statusCopy.waybill.review : statusCopy.waybill.failed}
-              </p>
+            <WaybillAttemptDetails order={order} locale={locale} />
+            {order.novaPoshtaError && order.novaPoshtaTtn && (
+              <p className="mt-4 rounded-2xl bg-red-50 p-3 text-sm text-red-700">{statusCopy.waybill.failed}</p>
             )}
-          </div>
+           </div>
         </div>
       </div>
     </div>

@@ -1,97 +1,93 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import { isOperationalOrder } from "@/lib/payments/acceptance";
-import { auth } from "@/lib/auth";
-import { createNovaPoshtaWaybill, validateNovaPoshtaConfig, validateWaybillOrder } from "@/lib/novaposhta";
-import { NP_WAYBILL_REVIEW } from "@/lib/np-shipment";
-import { emitOrderEvents } from "@/lib/notifications/orders";
-import { readServerEnv } from "@/lib/server-env";
+import { prisma } from "@/lib/prisma";
+import { createNovaPoshtaWaybill } from "@/lib/novaposhta";
+import { prepareNovaPoshtaWaybill } from "@/lib/np-waybill-request";
+import { canCreateShipment, NP_WAYBILL_REJECTED, NP_WAYBILL_REVIEW, shipmentState } from "@/lib/np-shipment";
+import { notifySavedWaybill, shipmentAdministrator, shipmentSnapshot, waybillFields } from "@/lib/np-waybill-admin";
 
-function unauthorized() {
-  return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+function review() {
+  return NextResponse.json({ success: false, error: NP_WAYBILL_REVIEW }, { status: 409 });
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const session = await auth();
-  const role = (session?.user as { role?: string } | undefined)?.role;
-  if (role !== "ADMIN") return unauthorized();
-  const origin = request.headers.get("origin");
-  const configured = readServerEnv("AUTH_URL") || readServerEnv("NEXTAUTH_URL");
-  try {
-    if (!origin || new URL(origin).host !== request.headers.get("host") || (configured && origin !== new URL(configured).origin)) {
-      return NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 });
-    }
-  } catch {
-    return NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 });
-  }
-
+  const administrator = await shipmentAdministrator(request);
+  if (typeof administrator !== "string") return administrator;
   const { id } = await params;
   const order = await prisma.order.findUnique({ where: { id }, include: { items: true } });
-  if (!order) {
-    return NextResponse.json({ success: false, error: "Order not found." }, { status: 404 });
-  }
-  if (!isOperationalOrder(order)) return NextResponse.json({ success: false, error: "Order is not accepted." }, { status: 409 });
+  if (!order) return NextResponse.json({ success: false }, { status: 404 });
 
+  if (!isOperationalOrder(order)) return NextResponse.json({ success: false }, { status: 409 });
   if (order.novaPoshtaTtn) {
-    return NextResponse.json({
-      success: true,
-      ttn: order.novaPoshtaTtn,
-      ref: order.novaPoshtaTtnRef,
-      alreadyCreated: true,
-    });
+    return NextResponse.json({ success: true, ttn: order.novaPoshtaTtn, ref: order.novaPoshtaTtnRef, alreadyCreated: true });
   }
+  if (!canCreateShipment(order)) return NextResponse.json({ success: false }, { status: 409 });
+  const state = shipmentState(order);
+  if (state !== "ready" && state !== "rejected") return review();
 
-  if (order.status === "CANCELLED" ||
-      (order.paymentProvider && (order.paymentStatus !== "PAID" || !order.paidAt))) {
-    return NextResponse.json({ success: false, error: "Order is cancelled or online payment is not confirmed." }, { status: 409 });
-  }
+  const input = await request.json().catch(() => null);
+  if (input?.revision !== undefined && input.revision !== order.recipientRevision) return review();
+  const attemptId = randomUUID();
+  const startedAt = new Date();
+  const prepared = prepareNovaPoshtaWaybill(order, input?.packaging, attemptId, startedAt);
+  if (!prepared.success) return NextResponse.json(prepared, { status: 400 });
 
-  if (order.novaPoshtaError === NP_WAYBILL_REVIEW) {
-    return NextResponse.json({ success: false, error: NP_WAYBILL_REVIEW }, { status: 409 });
-  }
-  if (order.deliveryMethod !== "np_warehouse" && order.deliveryMethod !== "np_parcel_locker") {
-    return NextResponse.json({ success: false, error: "NP_UNSUPPORTED_DELIVERY" }, { status: 400 });
-  }
-  const missingFields = [...validateNovaPoshtaConfig().missingFields, ...validateWaybillOrder(order)];
-  if (missingFields.length) {
-    return NextResponse.json({ success: false, error: "NP_SHIPMENT_DETAILS_REQUIRED", missingFields }, { status: 400 });
-  }
+  const { association } = prepared.request;
   const claim = await prisma.order.updateMany({
-    where: {
-      id: order.id, novaPoshtaTtn: null, novaPoshtaError: order.novaPoshtaError,
-      status: order.status, checkoutAcceptance: order.checkoutAcceptance, recipientRevision: order.recipientRevision,
-      paymentProvider: order.paymentProvider, paymentStatus: order.paymentStatus, paidAt: order.paidAt,
-      novaPoshtaCityRef: order.novaPoshtaCityRef, novaPoshtaBranchRef: order.novaPoshtaBranchRef,
+    where: shipmentSnapshot(order),
+    data: {
+      novaPoshtaError: NP_WAYBILL_REVIEW, novaPoshtaAttemptId: attemptId,
+      novaPoshtaAttemptStartedAt: startedAt, novaPoshtaAttemptFinishedAt: null,
+      novaPoshtaAttemptDetails: { association },
     },
-    data: { novaPoshtaError: NP_WAYBILL_REVIEW },
   });
-  if (claim.count !== 1) return NextResponse.json({ success: false, error: NP_WAYBILL_REVIEW }, { status: 409 });
+  if (claim.count !== 1) return review();
 
+  const inFlight = {
+    id, novaPoshtaTtn: null, novaPoshtaError: NP_WAYBILL_REVIEW, novaPoshtaAttemptId: attemptId,
+    novaPoshtaAttemptFinishedAt: null, recipientRevision: order.recipientRevision,
+  };
+  const result = await createNovaPoshtaWaybill(prepared.request);
   try {
-    const result = await createNovaPoshtaWaybill(order);
-
     if (!result.success) {
-      return NextResponse.json({ success: false, error: NP_WAYBILL_REVIEW }, { status: 502 });
+      const rejected = result.diagnostic.classification === "authenticationRejected";
+      const error = rejected ? NP_WAYBILL_REJECTED : NP_WAYBILL_REVIEW;
+      const write = await prisma.order.updateMany({
+        where: inFlight,
+        data: { novaPoshtaError: error, novaPoshtaAttemptFinishedAt: new Date(),
+          novaPoshtaAttemptDetails: { association, diagnostic: result.diagnostic } },
+      });
+      if (write.count !== 1) return review();
+      return NextResponse.json({ success: false, error }, { status: 502 });
     }
-
-    const shipment = {
-      novaPoshtaTtn: result.ttn,
-      novaPoshtaTtnRef: result.ref,
-      novaPoshtaStatus: result.status ?? null,
-      novaPoshtaStatusCode: result.statusCode ?? null,
-      novaPoshtaCreatedAt: new Date(),
-      novaPoshtaError: null,
-    };
+    const fields = waybillFields(result);
     const saved = await prisma.order.updateMany({
-      where: { id: order.id, novaPoshtaTtn: null, novaPoshtaError: NP_WAYBILL_REVIEW },
-      data: shipment,
+      where: inFlight,
+      data: { ...fields, novaPoshtaAttemptFinishedAt: new Date(),
+        novaPoshtaAttemptDetails: { association, response: result.response } },
     });
-    if (saved.count !== 1) return NextResponse.json({ success: false, error: NP_WAYBILL_REVIEW }, { status: 409 });
-    try { await emitOrderEvents(order, { ...order, ...shipment }); }
-    catch { console.warn("Waybill saved; notification delivery failed."); }
-
+    if (saved.count !== 1) return review();
+    await notifySavedWaybill(order, fields);
     return NextResponse.json({ success: true, ttn: result.ttn, ref: result.ref });
   } catch {
-    return NextResponse.json({ success: false, error: NP_WAYBILL_REVIEW }, { status: 502 });
+    // A lost database acknowledgement can occur after a successful commit.
+    // Keep the original attempt fence and settle only the still-claimed row.
+    try {
+      await prisma.order.updateMany({
+        where: inFlight,
+        data: {
+          novaPoshtaAttemptFinishedAt: new Date(),
+          novaPoshtaAttemptDetails: {
+            association, diagnostic: { ...(result.success ? result.response : result.diagnostic), classification: "persistence" },
+            ...(result.success ? { observedTtn: result.ttn, observedRef: result.ref } : {}),
+          },
+        },
+      });
+    } catch {
+      // The durable in-progress claim remains until operations can verify drainage.
+      console.warn("Waybill attempt could not record its outcome", { attemptId });
+    }
+    return review();
   }
 }

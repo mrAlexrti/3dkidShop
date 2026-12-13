@@ -1,34 +1,15 @@
 const NOVA_POSHTA_API_URL = "https://api.novaposhta.ua/v2.0/json/";
-import { isCashOnDelivery } from "@/lib/payments/payment-method";
+import type { ShipmentDiagnostic } from "@/lib/np-shipment";
+import { carrierDate, type WaybillRequest } from "@/lib/np-waybill-request";
 import { isProviderRef } from "@/lib/np-warehouse-types";
-
-type MoneyLike = number | string | { toString(): string };
-
-export type NovaPoshtaOrderInput = {
-  id: string;
-  number: string;
-  customerName: string;
-  customerFirstName?: string | null;
-  customerLastName?: string | null;
-  customerPhone: string;
-  paymentMethod: string;
-  paymentProvider?: string | null;
-  paymentStatus?: string | null;
-  paidAt?: Date | null;
-  total: MoneyLike;
-  deliveryMethod?: string | null;
-  novaPoshtaCity?: string | null;
-  novaPoshtaCityRef?: string | null;
-  novaPoshtaBranch?: string | null;
-  novaPoshtaBranchRef?: string | null;
-};
 
 type NovaPoshtaApiResponse<T> = {
   success: boolean;
   data?: T[];
   errors?: string[];
   warnings?: string[];
-  info?: unknown;
+  errorCodes?: unknown;
+  warningCodes?: unknown;
 };
 
 type WaybillData = {
@@ -50,10 +31,6 @@ type StatusData = {
   RedeliveryPaymentCardDescription?: string;
   AfterpaymentOnGoodsCost?: string;
 };
-
-export type NovaPoshtaWaybillResult =
-  | { success: true; ttn: string; ref: string; status?: string; statusCode?: string }
-  | { success: false; error: string; missingFields?: string[] };
 
 export type NovaPoshtaDocumentStatus = {
   ttn: string;
@@ -78,18 +55,6 @@ function readEnv(name: string) {
   }
 
   return value;
-}
-
-function numberFromMoney(value: MoneyLike) {
-  const parsed = Number(typeof value === "object" ? value.toString() : value);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function normalizePhone(value: string) {
-  const digits = value.replace(/\D/g, "");
-  if (digits.length === 9) return `380${digits}`;
-  if (digits.length === 10 && digits.startsWith("0")) return `38${digits}`;
-  return digits;
 }
 
 function parseNovaPoshtaMoney(value: string | number | undefined) {
@@ -121,52 +86,8 @@ function normalizeRedeliveryStatus(data: StatusData) {
   return "";
 }
 
-function getConfig() {
-  return {
-    apiKey: readEnv("NP_API_KEY"),
-    senderRef: readEnv("NP_SENDER_REF"),
-    contactSenderRef: readEnv("NP_CONTACT_SENDER_REF"),
-    senderCityRef: readEnv("NP_SENDER_CITY_REF"),
-    senderAddressRef: readEnv("NP_SENDER_ADDRESS_REF"),
-    senderPhone: readEnv("NP_SENDER_PHONE"),
-    payerType: readEnv("NP_PAYER_TYPE") || "Recipient",
-    paymentMethod: readEnv("NP_PAYMENT_METHOD") || "Cash",
-    weight: readEnv("NP_DEFAULT_WEIGHT") || "0.5",
-    serviceType: readEnv("NP_DEFAULT_SERVICE_TYPE") || "WarehouseWarehouse",
-    cargoType: readEnv("NP_DEFAULT_CARGO_TYPE") || "Parcel",
-    seatsAmount: readEnv("NP_DEFAULT_SEATS_AMOUNT") || "1",
-    description: readEnv("NP_DESCRIPTION") || "3D printed goods",
-  };
-}
-
-export function validateNovaPoshtaConfig() {
-  const config = getConfig();
-  const missingFields = [
-    !config.apiKey ? "NP_API_KEY" : null,
-    !config.senderRef ? "NP_SENDER_REF" : null,
-    !config.contactSenderRef ? "NP_CONTACT_SENDER_REF" : null,
-    !config.senderCityRef ? "NP_SENDER_CITY_REF" : null,
-    !config.senderAddressRef ? "NP_SENDER_ADDRESS_REF" : null,
-    !config.senderPhone ? "NP_SENDER_PHONE" : null,
-  ].filter(Boolean) as string[];
-
-  return { ok: missingFields.length === 0, missingFields, config };
-}
-
-export function validateWaybillOrder(order: NovaPoshtaOrderInput) {
-  const missingFields = [
-    !order.customerName ? "customerName" : null,
-    !order.customerPhone ? "customerPhone" : null,
-    !isProviderRef(order.novaPoshtaCityRef) ? "novaPoshtaCityRef" : null,
-    !isProviderRef(order.novaPoshtaBranchRef) ? "novaPoshtaBranchRef" : null,
-    numberFromMoney(order.total) <= 0 ? "total" : null,
-  ].filter(Boolean) as string[];
-
-  return missingFields;
-}
-
-async function callNovaPoshta<T>(apiKey: string, modelName: string, calledMethod: string, methodProperties: Record<string, unknown>) {
-  const response = await fetch(NOVA_POSHTA_API_URL, {
+function requestNovaPoshta(apiKey: string, modelName: string, calledMethod: string, methodProperties: Record<string, unknown>) {
+  return fetch(NOVA_POSHTA_API_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ apiKey, modelName, calledMethod, methodProperties }),
@@ -174,6 +95,10 @@ async function callNovaPoshta<T>(apiKey: string, modelName: string, calledMethod
     redirect: "error",
     signal: AbortSignal.timeout(12_000),
   });
+}
+
+async function callNovaPoshta<T>(apiKey: string, modelName: string, calledMethod: string, methodProperties: Record<string, unknown>) {
+  const response = await requestNovaPoshta(apiKey, modelName, calledMethod, methodProperties);
   const data = (await response.json()) as NovaPoshtaApiResponse<T>;
 
   if (!response.ok || data?.success !== true || !Array.isArray(data.data)) {
@@ -184,18 +109,6 @@ async function callNovaPoshta<T>(apiKey: string, modelName: string, calledMethod
   }
 
   return { success: true as const, data: data.data };
-}
-
-function buildBackwardDeliveryData(order: NovaPoshtaOrderInput) {
-  if (!isCashOnDelivery(order.paymentMethod) || order.paymentProvider || order.paidAt || ["PAID", "REFUNDED"].includes(order.paymentStatus ?? "")) return undefined;
-
-  return [
-    {
-      PayerType: "Recipient",
-      CargoType: "Money",
-      RedeliveryString: numberFromMoney(order.total).toFixed(2),
-    },
-  ];
 }
 
 function normalizeDocumentStatus(data: StatusData): NovaPoshtaDocumentStatus {
@@ -217,68 +130,107 @@ function providerCode(value: unknown) {
   return typeof value === "string" || typeof value === "number" ? String(value).trim() : "";
 }
 
-export async function createNovaPoshtaWaybill(order: NovaPoshtaOrderInput): Promise<NovaPoshtaWaybillResult> {
-  const configValidation = validateNovaPoshtaConfig();
-  if (!configValidation.ok) {
-    return {
-      success: false,
-      error: `Nova Poshta env is missing: ${configValidation.missingFields.join(", ")}`,
-      missingFields: configValidation.missingFields,
-    };
-  }
+// Persist controlled labels only. Provider text may interpolate recipient and request values.
+const messagePatterns = {
+  optionsSeat: /^(optionsseat is empty|optionsseat is required)[.!]?$/i,
+  dimensions: /^(invalid (parcel )?dimensions|volumetric(width|length|height) is invalid)[.!]?$/i,
+  weight: /^(weight is invalid|invalid weight|weight is required)[.!]?$/i,
+  weightChanged: /^weight is changed[.!]?$/i,
+  volumeChanged: /^volume(weight|general) is changed[.!]?$/i,
+  service: /^(service type is invalid|servicetype is invalid|invalid service type)[.!]?$/i,
+  destination: /^(recipient address is invalid|recipientaddress is invalid|invalid recipient address)[.!]?$/i,
+  payment: /^(payment method is invalid|paymentmethod is invalid|invalid payment method)[.!]?$/i,
+  authentication: /^api key (is invalid|is incorrect|is missing|is expired|expired|not found)[.!]?$/i,
+} as const;
 
-  const missingOrderFields = validateWaybillOrder(order);
-  if (missingOrderFields.length > 0) {
-    return {
-      success: false,
-      error: `Order is missing Nova Poshta data: ${missingOrderFields.join(", ")}`,
-      missingFields: missingOrderFields,
-    };
-  }
+function safeMessages(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.slice(0, 12).map((message) =>
+    typeof message === "string" && message.length <= 120
+      ? Object.entries(messagePatterns).find(([, pattern]) => pattern.test(message.trim()))?.[0] ?? "redacted"
+      : "redacted",
+  ))];
+}
 
-  const { config } = configValidation;
-  const recipientName = order.customerName.trim();
-  const recipientPhone = normalizePhone(order.customerPhone);
-  const cost = numberFromMoney(order.total).toFixed(2);
-  const methodProperties: Record<string, unknown> = {
-    PayerType: config.payerType,
-    PaymentMethod: config.paymentMethod,
-    DateTime: new Intl.DateTimeFormat("uk-UA").format(new Date()),
-    CargoType: config.cargoType,
-    Weight: config.weight,
-    ServiceType: config.serviceType,
-    SeatsAmount: config.seatsAmount,
-    Description: `${config.description} ${order.number}`.trim(),
-    Cost: cost,
-    CitySender: config.senderCityRef,
-    Sender: config.senderRef,
-    SenderAddress: config.senderAddressRef,
-    ContactSender: config.contactSenderRef,
-    SendersPhone: normalizePhone(config.senderPhone),
-    CityRecipient: order.novaPoshtaCityRef,
-    RecipientCityName: order.novaPoshtaCity,
-    RecipientAddress: order.novaPoshtaBranchRef,
-    RecipientAddressName: order.novaPoshtaBranch,
-    RecipientType: "PrivatePerson",
-    RecipientsPhone: recipientPhone,
-    RecipientName: recipientName,
-    NewAddress: "1",
-    BackwardDeliveryData: buildBackwardDeliveryData(order),
+function safeCodes(value: unknown, apiKey: string) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.slice(0, 12).map(providerCode)
+    .filter(code => /^[23]\d{10}$/.test(code) && !apiKey.includes(code)))];
+}
+
+function transportFailure(error: unknown) {
+  return error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name) ? "timeout" : "connection";
+}
+
+export type NovaPoshtaWaybillResult =
+  | { success: true; ttn: string; ref: string; response: Omit<ShipmentDiagnostic, "classification"> }
+  | { success: false; diagnostic: ShipmentDiagnostic };
+
+export async function createNovaPoshtaWaybill(request: WaybillRequest): Promise<NovaPoshtaWaybillResult> {
+  let http: Response;
+  try {
+    http = await requestNovaPoshta(request.apiKey, "InternetDocument", "save", request.properties);
+  } catch (error) {
+    return { success: false, diagnostic: { classification: transportFailure(error) } };
+  }
+  let body: NovaPoshtaApiResponse<WaybillData>;
+  try {
+    body = await http.json();
+  } catch (error) {
+    return { success: false, diagnostic: { httpStatus: http.status,
+      classification: error instanceof SyntaxError ? "invalidResponse" : transportFailure(error) } };
+  }
+  const response = {
+    httpStatus: http.status,
+    ...(typeof body?.success === "boolean" ? { providerSuccess: body.success } : {}),
+    errorCodes: safeCodes(body?.errorCodes, request.apiKey),
+    warningCodes: safeCodes(body?.warningCodes, request.apiKey),
+    errors: safeMessages(body?.errors),
+    warnings: safeMessages(body?.warnings),
   };
-
-  const result = await callNovaPoshta<WaybillData>(config.apiKey, "InternetDocument", "save", methodProperties);
-  if (!result.success) return result;
-
-  const createdDocument = result.data[0];
-  if (typeof createdDocument?.IntDocNumber !== "string" || !/^\d{14}$/.test(createdDocument.IntDocNumber) || !isProviderRef(createdDocument.Ref)) {
-    return { success: false, error: "Nova Poshta did not return TTN number or document Ref." };
+  if (!http.ok || body?.success !== true) {
+    // An explicit API-key rejection with no data is an authentication failure
+    // before the save operation. Other provider errors require reconciliation.
+    const authenticationRejected = http.ok && body?.success === false &&
+      Array.isArray(body.data) && body.data.length === 0 &&
+      Array.isArray(body.errors) && body.errors.length === 1 && response.errors[0] === "authentication" &&
+      !response.warnings.length && !response.warningCodes.length;
+    return { success: false, diagnostic: { ...response, classification: authenticationRejected ?
+      "authenticationRejected" : typeof body?.success === "boolean" ? "providerFailure" : "invalidResponse" } };
   }
+  const document = Array.isArray(body.data) && body.data.length === 1 && !response.errors.length && !response.errorCodes.length
+    ? body.data[0] : null;
+  if (typeof document?.IntDocNumber !== "string" || !/^\d{14}$/.test(document.IntDocNumber) || !isProviderRef(document.Ref)) {
+    return { success: false, diagnostic: { ...response, classification: "incompleteSuccess" } };
+  }
+  return { success: true, ttn: document.IntDocNumber, ref: document.Ref.toLowerCase(), response };
+}
 
-  return {
-    success: true,
-    ttn: createdDocument.IntDocNumber,
-    ref: createdDocument.Ref,
-  };
+// Sender-account lookup is read-only. A missing number on this page says
+// nothing about finality of a previous save.
+export async function lookupNovaPoshtaWaybill(ttn: string, date: Date, page: number) {
+  const apiKey = readEnv("NP_API_KEY");
+  if (!apiKey) return { kind: "unavailable" as const };
+  try {
+    const day = carrierDate(date);
+    const list = await callNovaPoshta<Record<string, unknown>>(apiKey, "InternetDocument", "getDocumentList", {
+      DateTimeFrom: day, DateTimeTo: day, GetFullList: "0", Page: String(page), IntDocNumber: ttn,
+    });
+    if (!list.success) return { kind: "unavailable" as const };
+    const matches = list.data.filter(row => row?.IntDocNumber === ttn);
+    if (!matches.length) return { kind: "notFound" as const };
+    const ref = matches[0].Ref;
+    if (matches.length !== 1 || !isProviderRef(ref)) return { kind: "unverified" as const };
+    const details = await callNovaPoshta<Record<string, unknown>>(apiKey, "InternetDocument", "getDocument", { Ref: ref });
+    if (!details.success) return { kind: "unavailable" as const };
+    const row = details.data.length === 1 ? details.data[0] : null;
+    if (row?.IntDocNumber !== ttn || !isProviderRef(row.Ref) || row.Ref.toLowerCase() !== ref.toLowerCase()) {
+      return { kind: "unverified" as const };
+    }
+    return { kind: "found" as const, ttn, ref: ref.toLowerCase(), row: { ...matches[0], ...row } };
+  } catch {
+    return { kind: "unavailable" as const };
+  }
 }
 
 export async function getNovaPoshtaDocumentStatuses(ttns: string[]) {
