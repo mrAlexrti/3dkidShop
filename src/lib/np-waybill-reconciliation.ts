@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Order } from "@prisma/client";
 import { lookupNovaPoshtaWaybill } from "@/lib/novaposhta";
+import { canCreateShipment, NP_WAYBILL_REVIEW } from "@/lib/np-shipment";
 import { isProviderRef } from "@/lib/np-warehouse-types";
 import { carrierDate, legacyDocumentAssociation, normalizeNovaPoshtaPhone } from "@/lib/np-waybill-request";
 
@@ -17,6 +18,34 @@ export const storedAttempt = z.object({
   association: associationSchema.optional(), observedTtn: z.string().regex(/^\d{14}$/).optional(), observedRef: z.string().optional(),
   diagnostic: z.object({ documentIdentifiersReturned: z.boolean().optional() }).optional(),
 }).safeParse;
+
+const manualTrackedAttempt = z.object({
+  observedTtn: z.never().optional(),
+  observedRef: z.never().optional(),
+  response: z.never().optional(),
+  diagnostic: z.object({
+    classification: z.enum(["timeout", "connection", "invalidResponse", "incompleteSuccess", "providerFailure", "persistence", "interrupted"]),
+    httpStatus: z.number().int().min(100).max(599).optional(),
+    providerSuccess: z.boolean().optional(),
+    resultData: z.enum(["missing", "empty", "nonEmpty", "invalid"]).optional(),
+    documentIdentifiersReturned: z.literal(false).optional(),
+    errorCodes: z.array(z.string().regex(/^[23]\d{10}$/)).optional(),
+    warningCodes: z.array(z.string().regex(/^[23]\d{10}$/)).optional(),
+    errors: z.array(z.string()).optional(),
+    warnings: z.array(z.string()).optional(),
+  }),
+});
+
+export function manualRecoveryEvidence(order: Order) {
+  if (order.novaPoshtaError !== NP_WAYBILL_REVIEW || !canCreateShipment(order)) return null;
+  const { novaPoshtaAttemptId: id, novaPoshtaAttemptStartedAt: started, novaPoshtaAttemptFinishedAt: finished,
+    novaPoshtaAttemptDetails: details } = order;
+  if (!id) return !started && !finished && details === null ? { kind: "legacy" as const } : null;
+  if (!started || !finished || finished < started) return null;
+  const parsed = manualTrackedAttempt.safeParse(details);
+  if (!parsed.success) return null;
+  return { kind: "tracked" as const, attemptDiagnostic: parsed.data.diagnostic };
+}
 
 function normalizedName(value: string) {
   return value.normalize("NFC").toLowerCase().replace(/[’ʼ]/g, "'").trim().split(/\s+/).sort().join(" ");

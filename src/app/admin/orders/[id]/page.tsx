@@ -10,7 +10,7 @@ import { WaybillAttemptDetails } from "@/components/admin/waybill-attempt-detail
 import { readServerEnv } from "@/lib/server-env";
 import { lockerOriginEnabled } from "@/lib/np-waybill-request";
 import { getShipmentPreferences } from "@/lib/np-origin-settings";
-import { storedAttempt } from "@/lib/np-waybill-reconciliation";
+import { manualRecoveryEvidence, storedAttempt } from "@/lib/np-waybill-reconciliation";
 import { isProviderRef } from "@/lib/np-warehouse-types";
 import { OrderStatusSelect } from "@/components/admin/order-status-select";
 import { TakeOrderIntoWorkButton } from "@/components/admin/take-order-into-work-button";
@@ -212,8 +212,7 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
                   {state === "legacy" && readServerEnv("NP_LEGACY_RECOVERY_ENABLED") !== "1" && <p className="text-sm">{shipmentCopy.legacy}</p>}
                   {mayManageShipment && (state === "unknown" || (state === "legacy" && readServerEnv("NP_LEGACY_RECOVERY_ENABLED") === "1")) &&
                     <WaybillRecovery key={order.recipientRevision} orderId={order.id} locale={locale} revision={order.recipientRevision}
-                      allowManual={state === "legacy" && !order.novaPoshtaAttemptStartedAt && !order.novaPoshtaAttemptFinishedAt &&
-                        order.novaPoshtaAttemptDetails === null}
+                      allowManual={manualRecoveryEvidence(order) !== null}
                       allowLookup={state !== "legacy" || readServerEnv("NP_LEGACY_SENDER_PROFILE_CONFIRMED") === "1"}
                       documentReturned={attempt.success && Boolean(attempt.data.observedTtn || attempt.data.observedRef ||
                         attempt.data.diagnostic?.documentIdentifiersReturned)}

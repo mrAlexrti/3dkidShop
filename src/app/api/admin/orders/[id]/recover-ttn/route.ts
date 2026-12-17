@@ -5,7 +5,7 @@ import { readServerEnv } from "@/lib/server-env";
 import { prisma } from "@/lib/prisma";
 import { canCreateShipment, NP_WAYBILL_REVIEW, shipmentState } from "@/lib/np-shipment";
 import { notifySavedWaybill, shipmentAdministrator, shipmentSnapshot, waybillFields } from "@/lib/np-waybill-admin";
-import { storedAttempt, verifyExistingWaybill } from "@/lib/np-waybill-reconciliation";
+import { manualRecoveryEvidence, storedAttempt, verifyExistingWaybill } from "@/lib/np-waybill-reconciliation";
 
 const scope = z.object({ revision: z.number().int().nonnegative(), attemptId: z.uuid().nullable() });
 const lookup = scope.extend({
@@ -50,10 +50,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!order) return reply("stale", 404);
   const state = shipmentState(order);
   const manual = data.action === "unlock" && data.evidenceSource === "manual";
+  const manualEvidence = manual ? manualRecoveryEvidence(order) : null;
   if (order.novaPoshtaError !== NP_WAYBILL_REVIEW || (state !== "legacy" && state !== "unknown") ||
       (state === "legacy" && readServerEnv("NP_LEGACY_RECOVERY_ENABLED") !== "1") ||
-      (manual && (state !== "legacy" || order.novaPoshtaAttemptStartedAt || order.novaPoshtaAttemptFinishedAt ||
-        order.novaPoshtaAttemptDetails !== null)) || !canCreateShipment(order) ||
+      (manual && !manualEvidence) || !canCreateShipment(order) ||
       order.recipientRevision !== data.revision || order.novaPoshtaAttemptId !== data.attemptId) {
     return reply("stale", 409);
   }
@@ -77,7 +77,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const applied = await prisma.$transaction(async (tx) => {
       const updated = await tx.order.updateMany({
         where: { ...shipmentSnapshot(order), ...(manual ? {
-          novaPoshtaAttemptStartedAt: null, novaPoshtaAttemptDetails: { equals: Prisma.DbNull },
+          novaPoshtaAttemptStartedAt: order.novaPoshtaAttemptStartedAt,
+          novaPoshtaAttemptDetails: { equals: order.novaPoshtaAttemptDetails ?? Prisma.DbNull },
         } : {}) },
         data: fields ?? { novaPoshtaError: null, recipientRevision: { increment: 1 } },
       });
@@ -88,6 +89,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           data.evidenceSource === "manual" ? {
             evidenceSource: data.evidenceSource, reason: data.reason, cabinetChecked: data.cabinetChecked,
             applicationRequestDrained: data.applicationRequestDrained, duplicateRiskAccepted: data.duplicateRiskAccepted,
+            ...(manualEvidence?.kind === "tracked" ? { attemptDiagnostic: manualEvidence.attemptDiagnostic } : {}),
           } : {
           evidenceSource: data.evidenceSource, reason: data.reason, cabinetChecked: true, noPendingSave: true,
           ...(data.evidenceSource === "support" ? { caseReference: data.caseReference } :

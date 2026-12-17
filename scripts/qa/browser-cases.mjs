@@ -486,6 +486,27 @@ export async function runCase(id, browser) {
     const active = await make("920703", { novaPoshtaAttemptId: "00000000-0000-4000-8000-000000000703", novaPoshtaAttemptStartedAt: new Date() });
     const finished = await make("920704", { novaPoshtaAttemptId: "00000000-0000-4000-8000-000000000704", novaPoshtaAttemptFinishedAt: new Date() });
     const incomplete = await make("920705", { novaPoshtaAttemptStartedAt: new Date() });
+    const attemptId = "00000000-0000-4000-8000-000000000706";
+    const startedAt = new Date(Date.now() - 1000);
+    const finishedAt = new Date();
+    const diagnostic = { classification: "providerFailure", httpStatus: 200, providerSuccess: false,
+      errorCodes: ["20000203327", "20000200165"], warningCodes: ["30000200881"] };
+    const tracked = await make("920706", {
+      novaPoshtaAttemptId: attemptId, novaPoshtaAttemptStartedAt: startedAt, novaPoshtaAttemptFinishedAt: finishedAt,
+      novaPoshtaAttemptDetails: { diagnostic },
+    });
+    const attemptSnapshot = await db.orderWaybillAttempt.create({ data: {
+      id: attemptId, orderId: tracked.id, adminId: "fixture-original-admin", startedAt, snapshot: { serviceType: "WarehouseWarehouse" },
+    } });
+    const withDocument = await Promise.all([
+      { diagnostic, observedTtn: "99000000000707" },
+      { diagnostic, observedRef: "00000000-0000-4000-8000-000000000708" },
+      { diagnostic: { ...diagnostic, documentIdentifiersReturned: true } },
+      { diagnostic, response: { providerSuccess: true } },
+    ].map((details, index) => make(String(920707 + index), {
+      novaPoshtaAttemptId: `00000000-0000-4000-8000-00000000071${index}`,
+      novaPoshtaAttemptStartedAt: startedAt, novaPoshtaAttemptFinishedAt: finishedAt, novaPoshtaAttemptDetails: details,
+    })));
     const evidence = {
       action: "unlock", evidenceSource: "manual", reason: "Checked the original shipment in the business cabinet.",
       cabinetChecked: true, applicationRequestDrained: true, duplicateRiskAccepted: true,
@@ -507,13 +528,18 @@ export async function runCase(id, browser) {
     await textIncludes("I accept the residual risk of creating a duplicate waybill.", "#admin-content");
     for (const field of ["cabinetChecked", "applicationRequestDrained", "duplicateRiskAccepted"]) {
       assert.equal(await recover(legacy, { ...evidence, [field]: undefined }), 400);
+      assert.equal(await recover(tracked, { ...evidence, [field]: undefined }), 400);
     }
     assert.equal(await recover(legacy, { ...evidence, reason: "   none   " }), 400);
     assert.equal(await recover(legacy, { ...evidence, noPendingSave: true }), 400);
-    for (const order of [existing, active, finished, incomplete]) assert.equal(await recover(order), 409);
+    for (const order of [existing, active, finished, incomplete, ...withDocument]) assert.equal(await recover(order), 409);
+    assert.equal(await recover(tracked, { ...evidence, attemptId: active.novaPoshtaAttemptId }), 409);
     await go("/admin/orders/" + finished.id);
     await waitFor('select[name="evidenceSource"]');
     assert.equal(await evaluate(`!!document.querySelector('select[name="evidenceSource"] option[value="manual"]')`), false);
+    await go("/admin/orders/" + tracked.id);
+    await waitFor('select[name="evidenceSource"] option[value="manual"]');
+    assert.equal(await read('select[name="evidenceSource"] option[value="manual"]', "textContent"), "Manual administrator reconciliation");
     await localized(390, "ua");
     await go("/admin/orders/" + legacy.id);
     assert.equal(await read('select[name="evidenceSource"] option[value="manual"]', "textContent"), "Ручна звірка адміністратором");
@@ -526,20 +552,33 @@ export async function runCase(id, browser) {
     assert.equal(row.novaPoshtaTtnRef, null);
     assert.equal(row.novaPoshtaCreatedAt, null);
     assert.equal(await db.orderWaybillAttempt.count({where: {orderId: legacy.id}}), 0);
+    await go("/admin/orders/" + tracked.id);
+    await waitFor('select[name="evidenceSource"] option[value="manual"]');
+    assert.equal(await read('select[name="evidenceSource"] option[value="manual"]', "textContent"), "Ручна звірка адміністратором");
+    assert.deepEqual((await Promise.all([recover(tracked), recover(tracked)])).sort(), [200, 409]);
+    const recovered = await db.order.findUniqueOrThrow({ where: { id: tracked.id } });
+    assert.equal(recovered.recipientRevision, tracked.recipientRevision + 1);
+    assert.equal(recovered.novaPoshtaError, null);
+    assert.equal(recovered.novaPoshtaTtn, null);
+    assert.equal(recovered.novaPoshtaTtnRef, null);
+    assert.equal(recovered.novaPoshtaAttemptId, attemptId);
+    assert.deepEqual(recovered.novaPoshtaAttemptDetails, tracked.novaPoshtaAttemptDetails);
+    assert.deepEqual(await db.orderWaybillAttempt.findMany({ where: { orderId: tracked.id } }), [attemptSnapshot]);
     const history = await db.orderWaybillRecovery.findMany({
-      where: { orderId: { in: [legacy.id, existing.id, active.id, finished.id, incomplete.id] } },
+      where: { orderId: { in: [legacy.id, tracked.id, existing.id, active.id, finished.id, incomplete.id, ...withDocument.map(order => order.id)] } },
     });
-    assert.equal(history.length, 1);
-    assert.equal(history[0].orderId, legacy.id);
-    assert.equal(history[0].adminId, adminId);
-    assert.equal(history[0].action, "unlock");
-    assert.equal(history[0].attemptId, null);
-    assert.ok(history[0].createdAt.getTime() >= started);
+    assert.equal(history.length, 2);
+    assert.ok(history.every(entry => entry.adminId === adminId && entry.action === "unlock" && entry.createdAt.getTime() >= started));
+    const legacyAudit = history.find(entry => entry.orderId === legacy.id);
+    const trackedAudit = history.find(entry => entry.orderId === tracked.id);
+    assert.equal(legacyAudit.attemptId, null);
+    assert.equal(trackedAudit.attemptId, attemptId);
     const audited = { ...evidence };
     delete audited.action;
-    assert.deepEqual(history[0].evidence, audited);
+    assert.deepEqual(legacyAudit.evidence, audited);
+    assert.deepEqual(trackedAudit.evidence, { ...audited, attemptDiagnostic: diagnostic });
     assert.equal(browser.currentMail().length, initialMailCount);
-    return pass("Bilingual legacy UI, authorization, acknowledgements, TTN and attempt guards, one concurrent unlock and one persisted audit. No shipment was created.");
+    return pass("Bilingual legacy and completed tracked recovery, authorization, acknowledgements and document guards. Concurrent unlocks recorded one audit per order and preserved tracked attempt evidence. No shipment was created.");
   }
 
   if (id === "NP-WAYBILL") {
