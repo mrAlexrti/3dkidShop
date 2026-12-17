@@ -162,6 +162,23 @@ function transportFailure(error: unknown) {
   return error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name) ? "timeout" : "connection";
 }
 
+function hasDocumentIdentifier(value: unknown): boolean {
+  const pending = [value];
+  while (pending.length) {
+    const item = pending.pop();
+    if (!item || typeof item !== "object") continue;
+    for (const [key, field] of Object.entries(item)) {
+      if (/^(?:IntDocNumber|DocumentNumber|TTN|Ref|DocumentRef)$/i.test(key) && field != null && field !== "") return true;
+      if (field && typeof field === "object") pending.push(field);
+    }
+  }
+  return false;
+}
+
+const missingOrEmpty = (value: unknown) => value === undefined || (Array.isArray(value) && value.length === 0);
+const noErrorCodes = (value: unknown) => missingOrEmpty(value) ||
+  (Array.isArray(value) && value.length === 1 && value[0] === "");
+
 export type NovaPoshtaWaybillResult =
   | { success: true; ttn: string; ref: string; response: Omit<ShipmentDiagnostic, "classification"> }
   | { success: false; diagnostic: ShipmentDiagnostic };
@@ -173,33 +190,43 @@ export async function createNovaPoshtaWaybill(request: WaybillRequest): Promise<
   } catch (error) {
     return { success: false, diagnostic: { classification: transportFailure(error) } };
   }
-  let body: NovaPoshtaApiResponse<WaybillData>;
+  let decoded: unknown;
   try {
-    body = await http.json();
+    decoded = await http.json();
   } catch (error) {
     return { success: false, diagnostic: { httpStatus: http.status,
       classification: error instanceof SyntaxError ? "invalidResponse" : transportFailure(error) } };
   }
-  const response = {
+  if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) {
+    return { success: false, diagnostic: { httpStatus: http.status, classification: "invalidResponse" } };
+  }
+  const body = decoded as NovaPoshtaApiResponse<WaybillData>;
+  const { data, ...metadata } = body;
+  const metadataIdentifiers = hasDocumentIdentifier(metadata);
+  const response: Omit<ShipmentDiagnostic, "classification"> = {
     httpStatus: http.status,
     ...(typeof body?.success === "boolean" ? { providerSuccess: body.success } : {}),
     errorCodes: safeCodes(body?.errorCodes, request.apiKey),
     warningCodes: safeCodes(body?.warningCodes, request.apiKey),
     errors: safeMessages(body?.errors),
     warnings: safeMessages(body?.warnings),
+    resultData: data === undefined ? "missing" : !Array.isArray(data) ? "invalid" : data.length ? "nonEmpty" : "empty",
+    documentIdentifiersReturned: metadataIdentifiers || hasDocumentIdentifier(data),
   };
   if (!http.ok || body?.success !== true) {
     // An explicit API-key rejection with no data is an authentication failure
     // before the save operation. Other provider errors require reconciliation.
-    const authenticationRejected = http.ok && body?.success === false &&
-      Array.isArray(body.data) && body.data.length === 0 &&
-      Array.isArray(body.errors) && body.errors.length === 1 && response.errors[0] === "authentication" &&
-      !response.warnings.length && !response.warningCodes.length;
+    const authenticationCodes = noErrorCodes(body.errorCodes) ||
+      (Array.isArray(body.errorCodes) && body.errorCodes.length === 1 && providerCode(body.errorCodes[0]) === "20000201204");
+    const authenticationRejected = http.ok && body.success === false && response.resultData === "empty" &&
+      !response.documentIdentifiersReturned && Array.isArray(body.errors) && body.errors.length === 1 &&
+      response.errors?.[0] === "authentication" && authenticationCodes &&
+      missingOrEmpty(body.warnings) && missingOrEmpty(body.warningCodes);
     return { success: false, diagnostic: { ...response, classification: authenticationRejected ?
       "authenticationRejected" : typeof body?.success === "boolean" ? "providerFailure" : "invalidResponse" } };
   }
-  const document = Array.isArray(body.data) && body.data.length === 1 && !response.errors.length && !response.errorCodes.length
-    ? body.data[0] : null;
+  const document = !metadataIdentifiers && Array.isArray(data) && data.length === 1 &&
+    missingOrEmpty(body.errors) && noErrorCodes(body.errorCodes) ? data[0] : null;
   if (typeof document?.IntDocNumber !== "string" || !/^\d{14}$/.test(document.IntDocNumber) || !isProviderRef(document.Ref)) {
     return { success: false, diagnostic: { ...response, classification: "incompleteSuccess" } };
   }

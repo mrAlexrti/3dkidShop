@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import type { Order } from "@prisma/client";
+import { randomUUID } from "node:crypto";
+import { NextResponse } from "next/server";
+import * as acceptance from "../src/lib/payments/acceptance";
+import * as shipment from "../src/lib/np-shipment";
+import { sourceModule } from "./source-module";
 import { createNovaPoshtaWaybill } from "../src/lib/novaposhta";
 import { verifyExistingWaybill } from "../src/lib/np-waybill-reconciliation";
 import { prepareNovaPoshtaWaybill, type NovaPoshtaOrderInput } from "../src/lib/np-waybill-request";
@@ -39,6 +44,7 @@ assert.equal(prepaid.request.properties.RecipientContactName, base.customerName)
 assert.equal(prepaid.request.properties.RecipientAddressName, undefined);
 assert.equal(prepaid.request.properties.PaymentMethod, "NonCash");
 assert.equal(prepaid.request.properties.PayerType, "Sender");
+assert.deepEqual(prepaid.request.measurements, packaging);
 assert.equal(prepaid.request.properties.DateTime, "14.12.2026");
 assert.equal(prepaid.request.properties.AfterpaymentOnGoodsCost, undefined);
 assert.equal(prepaid.request.properties.BackwardDeliveryData, undefined);
@@ -94,11 +100,66 @@ async function testProvider() {
     assert.deepEqual(response, { success: false, diagnostic: {
       classification: "providerFailure", httpStatus: 200, providerSuccess: false,
       errorCodes: ["20000200226"], warningCodes: [], errors: ["optionsSeat", "redacted"], warnings: [],
+      resultData: "empty", documentIdentifiersReturned: false,
     } });
+    const auth = { success: false, data: [], errors: ["API key is invalid"] };
+    for (const [body, classification] of [
+      [auth, "authenticationRejected"],
+      [{ ...auth, errors: ["API key expired"], errorCodes: ["20000201204"] }, "authenticationRejected"],
+      [{ ...auth, data: undefined }, "providerFailure"],
+      [{ ...auth, data: {} }, "providerFailure"],
+      [{ ...auth, errorCodes: ["20000203327"] }, "providerFailure"],
+      [{ ...auth, warnings: ["Unknown warning"] }, "providerFailure"],
+      [{ ...auth, info: { IntDocNumber: "59000000000000" } }, "providerFailure"],
+      [{ ...auth, data: [{ Ref: "returned-reference" }] }, "providerFailure"],
+      [{ success: false, data: [], errorCodes: ["20000203327", "20000200165"] }, "providerFailure"],
+      [null, "invalidResponse"],
+    ] as const) {
+      globalThis.fetch = async () => Response.json(body);
+      const attempt = await createNovaPoshtaWaybill(prepaid.request);
+      assert.ok(!attempt.success);
+      assert.equal(attempt.diagnostic.classification, classification);
+    }
   } finally {
     globalThis.fetch = original;
   }
 }
+async function testBillingPreflight() {
+  const previous = { payer: process.env.NP_LOCKER_PAYER_TYPE, payment: process.env.NP_LOCKER_PAYMENT_METHOD };
+  const order = { ...base, recipientRevision: 1, checkoutAcceptance: "ACCEPTED", status: "PROCESSING" };
+  const sideEffect = () => { throw new Error("Preflight must not claim the order or call the carrier"); };
+  try {
+    process.env.NP_LOCKER_PAYER_TYPE = "Recipient";
+    process.env.NP_LOCKER_PAYMENT_METHOD = "NonCash";
+    const route = sourceModule<typeof import("../src/app/api/admin/orders/[id]/create-ttn/route")>(
+      "src/app/api/admin/orders/[id]/create-ttn/route.ts", {
+        "next/server": { NextResponse }, "node:crypto": { randomUUID },
+        "@/lib/payments/acceptance": acceptance, "@/lib/np-shipment": shipment,
+        "@/lib/prisma": { prisma: { order: { findUnique: async () => order }, $transaction: sideEffect } },
+        "@/lib/np-waybill-admin": { shipmentAdministrator: async () => "fixture-admin" },
+        "@/lib/np-origin-settings": { resolveShipmentOrigin: async () => ({ method: "np_warehouse", cityRef, pointRef: branchRef }) },
+        "@/lib/np-waybill-request": { prepareNovaPoshtaWaybill },
+        "@/lib/novaposhta": { createNovaPoshtaWaybill: sideEffect },
+      });
+    const response = await route.POST(new Request("http://localhost/create-ttn", {
+      method: "POST", body: JSON.stringify({ revision: 1, packaging }),
+    }), { params: Promise.resolve({ id: "fixture-order" }) });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { success: false, error: "NP_INCOMPATIBLE_DELIVERY_BILLING" });
+    process.env.NP_LOCKER_PAYMENT_METHOD = "Cash";
+    const valid = prepare();
+    assert.ok(valid.success);
+    assert.equal(valid.request.properties.PayerType, "Recipient");
+    assert.equal(valid.request.properties.PaymentMethod, "Cash");
+    assert.equal(valid.request.properties.RecipientWarehouseRef, lockerRef);
+    assert.equal(valid.request.properties.BackwardDeliveryData, undefined);
+    assert.equal(valid.request.properties.AfterpaymentOnGoodsCost, undefined);
+  } finally {
+    process.env.NP_LOCKER_PAYER_TYPE = previous.payer;
+    process.env.NP_LOCKER_PAYMENT_METHOD = previous.payment;
+  }
+}
+
 async function testReconciliation() {
   const ttn = "59000000000000";
   const ref = "4a92b200-ec48-461d-8462-5fd9cb035783";
@@ -188,5 +249,6 @@ async function testReconciliation() {
   }
 }
 
-testProvider().then(testReconciliation).then(() => console.log("PASS NP-02E payload and diagnostic checks, and NP-02F carrier reference reconciliation."))
+testBillingPreflight().then(testProvider).then(testReconciliation)
+  .then(() => console.log("PASS waybill payload, pre-claim billing validation, definitive and ambiguous response handling, and carrier reference reconciliation."))
   .catch(error => { console.error(error); process.exitCode = 1; });

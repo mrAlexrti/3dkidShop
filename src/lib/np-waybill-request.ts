@@ -24,6 +24,7 @@ export type WaybillRequest = {
   properties: Record<string, unknown>;
   association: DocumentAssociation;
   origin: ShipmentOrigin;
+  measurements?: { weight: number; length?: number; width?: number; height?: number };
 };
 
 export type DocumentAssociation = {
@@ -102,7 +103,7 @@ function packageMeasurements(value: unknown) {
     const measurement = (value as Record<string, unknown>)[name];
     return typeof measurement === "number" && Number.isFinite(measurement) && measurement >= min && measurement <= max;
   })) return null;
-  return { weight, volumetricLength: length, volumetricWidth: width, volumetricHeight: height };
+  return { weight: Number(weight), volumetricLength: Number(length), volumetricWidth: Number(width), volumetricHeight: Number(height) };
 }
 
 export function prepareNovaPoshtaWaybill(order: NovaPoshtaOrderInput, packaging: unknown, attemptId: string, startedAt: Date, selectedOrigin?: ShipmentOrigin):
@@ -130,6 +131,9 @@ export function prepareNovaPoshtaWaybill(order: NovaPoshtaOrderInput, packaging:
 
   const association = documentAssociation(order, { ...config, senderCityRef: origin.cityRef, senderAddressRef: origin.pointRef }, attemptId);
   const cod = association.collectionMode !== "none";
+  const branchWeight = Number(config.weight);
+  let measurements: WaybillRequest["measurements"] = Number.isFinite(branchWeight) && branchWeight > 0 ?
+    { weight: branchWeight } : undefined;
   const properties: Record<string, unknown> = {
     PayerType: config.payerType,
     PaymentMethod: config.paymentMethod,
@@ -169,6 +173,7 @@ export function prepareNovaPoshtaWaybill(order: NovaPoshtaOrderInput, packaging:
       return { success: false, error: "NP_LOCKER_COD_CONFIGURATION_REQUIRED" };
     }
     if (total > 6_000) return { success: false, error: "NP_LOCKER_VALUE_LIMIT" };
+    measurements = { weight: seat.weight, length: seat.volumetricLength, width: seat.volumetricWidth, height: seat.volumetricHeight };
     Object.assign(association, { payer, payment, collectionMode: cod ? codMode : "none" });
     Object.assign(properties, {
       DateTime: carrierDate(startedAt),
@@ -189,5 +194,8 @@ export function prepareNovaPoshtaWaybill(order: NovaPoshtaOrderInput, packaging:
       AfterpaymentOnGoodsCost: cod && codMode === "payment-control" ? association.collection : undefined,
     });
   }
-  return { success: true, request: { apiKey: config.apiKey, properties, association, origin } };
+  if (association.payer === "Recipient" && association.payment === "NonCash") {
+    return { success: false, error: "NP_INCOMPATIBLE_DELIVERY_BILLING" };
+  }
+  return { success: true, request: { apiKey: config.apiKey, properties, association, origin, measurements } };
 }

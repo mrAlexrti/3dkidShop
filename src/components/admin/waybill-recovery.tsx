@@ -7,9 +7,9 @@ import { translations, type Locale } from "@/lib/i18n";
 
 const inputClass = "min-w-0 rounded-xl border border-ink/20 bg-white px-3 py-2";
 
-export function WaybillRecovery({ orderId, locale, revision, attemptId, observedTtn, allowLookup, allowManual }: {
+export function WaybillRecovery({ orderId, locale, revision, attemptId, observedTtn, documentReturned, allowLookup, allowManual }: {
   orderId: string; locale: Locale; revision: number; attemptId: string | null; observedTtn?: string;
-  allowLookup: boolean; allowManual: boolean;
+  documentReturned: boolean; allowLookup: boolean; allowManual: boolean;
 }) {
   const router = useRouter();
   const copy = translations[locale].waybillRecovery;
@@ -79,7 +79,7 @@ export function WaybillRecovery({ orderId, locale, revision, attemptId, observed
           {verified && <Button type="submit" value="attach">{copy.attach}</Button>}
         </fieldset>
       </form>}
-      {!observedTtn && <form onSubmit={submit} className="border-t border-ink/10 pt-4">
+      {!documentReturned && <form onSubmit={submit} className="border-t border-ink/10 pt-4">
         <fieldset disabled={busy} className="grid gap-3">
           <legend className="mb-2">{manual ? copy.manualHelp : copy.unlockHelp}</legend>
           <label className="grid gap-1">{originCopy.evidenceSource}

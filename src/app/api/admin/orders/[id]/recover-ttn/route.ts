@@ -67,7 +67,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     select: { id: true },
   })) return reply("duplicate", 409);
   if (data.action === "check") return NextResponse.json({ success: true });
-  if (data.action === "unlock" && attempt.success && attempt.data.observedTtn) return reply("documentObserved", 409);
+  if (data.action === "unlock" && attempt.success &&
+      (attempt.data.observedTtn || attempt.data.observedRef || attempt.data.diagnostic?.documentIdentifiersReturned)) {
+    return reply("documentObserved", 409);
+  }
 
   const fields = document ? waybillFields(document) : null;
   try {

@@ -76,6 +76,12 @@ if (qaCases.some(id => ["ADMIN-RECIPIENT", "NP-WAYBILL"].includes(id)) && !qaCas
     NP_SENDER_ADDRESS_REF: "local-mock-only", NP_SENDER_PHONE: "0500000000",
   });
 }
+if (qaCases.includes("NP-WAYBILL")) {
+  Object.assign(env, {
+    NP_SENDER_REF: "11111111-1111-4111-8111-111111111111", NP_CONTACT_SENDER_REF: "22222222-2222-4222-8222-222222222222",
+    NP_SENDER_CITY_REF: "db5c8911-391c-11dd-90d9-001a92567626", NP_SENDER_ADDRESS_REF: "2bb8cee8-e1c2-11e3-8c4a-0050568002cf",
+  });
+}
 writeFileSync(env.BATCH19_MAIL_LOG, "");
 
 function run(file, args, options = {}) {

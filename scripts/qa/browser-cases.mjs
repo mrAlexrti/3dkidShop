@@ -471,6 +471,7 @@ export async function runCase(id, browser) {
   }
 
   if (id === "NP-MANUAL-RECOVERY") {
+    const initialMailCount = browser.currentMail().length;
     const base = {
       status: "PROCESSING", checkoutAcceptance: "ACCEPTED", customerName: "Synthetic Fixture",
       customerPhone: "380501234567", shippingAddress: "Fixture locker", city: "Dnipro", postalCode: "47081",
@@ -525,7 +526,9 @@ export async function runCase(id, browser) {
     assert.equal(row.novaPoshtaTtnRef, null);
     assert.equal(row.novaPoshtaCreatedAt, null);
     assert.equal(await db.orderWaybillAttempt.count({where: {orderId: legacy.id}}), 0);
-    const history = await db.orderWaybillRecovery.findMany();
+    const history = await db.orderWaybillRecovery.findMany({
+      where: { orderId: { in: [legacy.id, existing.id, active.id, finished.id, incomplete.id] } },
+    });
     assert.equal(history.length, 1);
     assert.equal(history[0].orderId, legacy.id);
     assert.equal(history[0].adminId, adminId);
@@ -535,7 +538,7 @@ export async function runCase(id, browser) {
     const audited = { ...evidence };
     delete audited.action;
     assert.deepEqual(history[0].evidence, audited);
-    assert.equal(browser.currentMail().length, 0);
+    assert.equal(browser.currentMail().length, initialMailCount);
     return pass("Bilingual legacy UI, authorization, acknowledgements, TTN and attempt guards, one concurrent unlock and one persisted audit. No shipment was created.");
   }
 
@@ -698,13 +701,14 @@ export async function runCase(id, browser) {
     assert.ok(style.height >= 44 && style.width <= 390 && style.fits && style.layout === "grid", JSON.stringify(style));
     await browser.capture("np-02e", "en-mobile-origin-and-measurements", creator);
 
-    put({ response: { success: false, data: [], errors: ["OptionsSeat is empty", "Synthetic Fixture 380501234567 ops02-mock-only"], errorCodes: ["20000200226"], warnings: ["Weight is changed"], warningCodes: ["30000200881"] } });
+    put({ response: { success: false, data: [], errors: ["OptionsSeat is empty", "Synthetic Fixture 380501234567 ops02-mock-only"], errorCodes: ["20000200226", "20000203327", "20000200165"], warnings: ["Weight is changed"], warningCodes: ["30000200881"] } });
     await clickLabel("Create waybill", creator + " button");
     await until(async () => Boolean((await readOrder(ready)).novaPoshtaAttemptFinishedAt), "selected origin attempt settled");
     const held = await readOrder(ready);
     const snapshot = await db.orderWaybillAttempt.findUniqueOrThrow({ where: {id: held.novaPoshtaAttemptId} });
     assert.equal(snapshot.snapshot.origin.point, "Fixture Branch East");
     assert.equal(snapshot.snapshot.destinationPoint, locker);
+    assert.deepEqual(snapshot.snapshot.measurements, { weight: 0.6, length: 16, width: 14, height: 9 });
     assert.equal((await db.siteContent.findUnique({ where: { key: "np_shipment_v1_np_warehouse" } })).value.includes("Fixture Branch East"), true);
     assert.equal(await shipmentSettings({ action: "origin", selection: defaultBranch }), 200);
     assert.equal(held.novaPoshtaAttemptDetails.origin.point, "Fixture Branch East");
@@ -719,6 +723,14 @@ export async function runCase(id, browser) {
     await textIncludes("Parcel measurements are missing.", "#admin-content");
     await textIncludes("The carrier adjusted the weight.", "#admin-content");
     await textIncludes("20000200226", "#admin-content");
+    await textIncludes("The recipient cannot use NonCash contract billing for delivery.", "#admin-content");
+    await textIncludes("Nova Poshta requires an EDRPOU code.", "#admin-content");
+    await localized(390, "ua");
+    await go("/admin/orders/" + held.id);
+    await textIncludes("Одержувач не може оплатити доставку договірним безготівковим способом.", "#admin-content");
+    await textIncludes("Нова Пошта вимагає код ЄДРПОУ.", "#admin-content");
+    await localized(1280, "en");
+    await go("/admin/orders/" + held.id);
     await browser.capture("np-02e", "en-desktop-diagnostics", "#admin-content details[open]");
     assert.equal(await evaluate("document.querySelector('#admin-content').innerText.includes('ops02-mock-only')"), false);
     assert.equal((await create(held)).status, 409);
@@ -778,6 +790,8 @@ export async function runCase(id, browser) {
     assert.equal((await evaluate("window.np02Request")).status, 502);
     const timedOut = await readOrder(cod);
     assert.equal(timedOut.novaPoshtaAttemptDetails.diagnostic.classification, "timeout");
+    const outcomes = await db.orderWaybillRecovery.findMany({ where: { orderId: cod.id, action: "attemptOutcome" }, orderBy: { createdAt: "asc" } });
+    assert.deepEqual(outcomes.map(row => row.evidence.diagnostic.classification), ["authenticationRejected", "timeout"]);
     assert.equal((await recover(timedOut, ticket)).status, 200);
     assert.equal((await recover(timedOut, ticket)).status, 409);
 
@@ -791,6 +805,11 @@ export async function runCase(id, browser) {
       assert.equal((await create(order)).status, 502);
       assert.equal((await readOrder(order)).novaPoshtaAttemptDetails.diagnostic.classification, classification);
       assert.equal((await create(order)).status, 409);
+      if (classification === "incompleteSuccess") {
+        const ambiguous = await readOrder(order);
+        assert.equal(ambiguous.novaPoshtaAttemptDetails.diagnostic.documentIdentifiersReturned, true);
+        assert.equal((await recover(ambiguous, ticket)).data.error, "documentObserved");
+      }
     }
 
     const unsaved = await make("920019");
@@ -804,7 +823,7 @@ export async function runCase(id, browser) {
     assert.equal((await create(observed)).status, 409);
     assert.equal((await recover(observed, ticket)).data.error, "documentObserved");
 
-    const history = await db.orderWaybillRecovery.findMany({ orderBy: { createdAt: "asc" } });
+    const history = await db.orderWaybillRecovery.findMany({ where: { action: { not: "attemptOutcome" } }, orderBy: { createdAt: "asc" } });
     assert.deepEqual(history.map(row => row.action), ["unlock", "attach", "unlock"]);
     assert.ok(history.every(row => row.adminId === "admin"));
     assert.equal(history[0].evidence.recordReference, "AUDIT-0042");

@@ -99,6 +99,7 @@ export const translations = {
       states: { ready: "Готово до створення", inProgress: "Створення розпочато", created: "ТТН збережено",
         rejected: "Перевізник відхилив запит", unknown: "Результат потребує звірки", legacy: "Попередня спроба потребує звірки" },
       preflight: {
+        NP_INCOMPATIBLE_DELIVERY_BILLING: "Для одержувача недоступна договірна безготівкова оплата доставки (Recipient / NonCash). Узгодьте спосіб оплати з Новою Поштою.",
         NP_ORIGIN_INVALID: "Виберіть пункт відправлення зі списку Нової Пошти. Якщо типовий пункт змінився, оновіть сторінку.",
         NP_LOCKER_ORIGIN_UNVERIFIED: "Відправлення з поштомата за цим маршрутом ще не підтверджено для облікового запису.",
         NP_PACKAGING_REQUIRED: "Вкажіть фактичну вагу від 0,1 до 20 кг і розміри до 60 × 40 × 30 см.",
@@ -108,6 +109,13 @@ export const translations = {
         NP_WAYBILL_REJECTED: "Нова Пошта відхилила автентифікацію. Перевірте ключ інтеграції.",
       },
       diagnostics: "Відомості про спробу", attempt: "Ідентифікатор спроби", started: "Початок спроби", finished: "Завершення запиту",
+      carrierErrors: {
+        "20000203327": "Одержувач не може оплатити доставку договірним безготівковим способом. Перевірте платника та спосіб оплати.",
+        "20000200165": "Нова Пошта вимагає код ЄДРПОУ. Уточніть у перевізника, для якого платника та договору потрібен цей код.",
+      },
+      resultData: "Дані у відповіді перевізника",
+      resultDataStates: { missing: "Відсутні", empty: "Порожній список", nonEmpty: "Повернуто записи", invalid: "Невідомий формат" },
+      documentIdentifiers: "Перевізник повернув ідентифікатор документа",
       providerSuccess: "Ознака успіху від перевізника", errors: "Помилки", warnings: "Попередження", yes: "Так", no: "Ні",
       classifications: { timeout: "Вичерпано час очікування.", connection: "Запит до перевізника перервано.",
         invalidResponse: "Відповідь перевізника має невідомий формат.", incompleteSuccess: "У відповіді бракує однозначного номера або ідентифікатора ТТН.",
@@ -700,6 +708,7 @@ export const translations = {
       states: { ready: "Ready for creation", inProgress: "Creation started", created: "Waybill saved",
         rejected: "Carrier rejected the request", unknown: "Reconciliation required", legacy: "Previous attempt requires reconciliation" },
       preflight: {
+        NP_INCOMPATIBLE_DELIVERY_BILLING: "Recipient / NonCash contract billing is unavailable for this delivery. Confirm a supported payment method with Nova Poshta.",
         NP_ORIGIN_INVALID: "Select a handover point from the Nova Poshta list. Reload if the saved origin changed.",
         NP_LOCKER_ORIGIN_UNVERIFIED: "This sender locker route has not been confirmed for the carrier account.",
         NP_PACKAGING_REQUIRED: "Enter actual weight from 0.1 to 20 kg and dimensions up to 60 × 40 × 30 cm.",
@@ -709,6 +718,13 @@ export const translations = {
         NP_WAYBILL_REJECTED: "Nova Poshta rejected authentication. Check the integration key.",
       },
       diagnostics: "Attempt details", attempt: "Attempt ID", started: "Attempt started", finished: "Request finished",
+      carrierErrors: {
+        "20000203327": "The recipient cannot use NonCash contract billing for delivery. Check the payer and payment method.",
+        "20000200165": "Nova Poshta requires an EDRPOU code. Confirm which payer and contract the carrier requires it for.",
+      },
+      resultData: "Carrier result data",
+      resultDataStates: { missing: "Missing", empty: "Empty list", nonEmpty: "Records returned", invalid: "Unexpected format" },
+      documentIdentifiers: "Carrier returned a document identifier",
       providerSuccess: "Carrier success flag", errors: "Errors", warnings: "Warnings", yes: "Yes", no: "No",
       classifications: { timeout: "The carrier request timed out.", connection: "The carrier connection was interrupted.",
         invalidResponse: "The carrier returned an unrecognized response.", incompleteSuccess: "The response lacked a unique tracking number or waybill reference.",

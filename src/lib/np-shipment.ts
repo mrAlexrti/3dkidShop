@@ -30,6 +30,8 @@ export type ShipmentDiagnostic = {
     "authenticationRejected" | "persistence" | "interrupted";
   httpStatus?: number;
   providerSuccess?: boolean;
+  resultData?: "missing" | "empty" | "nonEmpty" | "invalid";
+  documentIdentifiersReturned?: boolean;
   errorCodes?: string[];
   warningCodes?: string[];
   errors?: string[];

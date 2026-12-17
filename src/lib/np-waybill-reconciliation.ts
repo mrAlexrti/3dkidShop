@@ -15,6 +15,7 @@ export const storedAttempt = z.object({
     city: z.string(), cityRef: z.string(), point: z.string(), pointRef: z.string(),
   }).optional(),
   association: associationSchema.optional(), observedTtn: z.string().regex(/^\d{14}$/).optional(), observedRef: z.string().optional(),
+  diagnostic: z.object({ documentIdentifiersReturned: z.boolean().optional() }).optional(),
 }).safeParse;
 
 function normalizedName(value: string) {

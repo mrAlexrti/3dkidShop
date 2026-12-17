@@ -45,7 +45,11 @@ export function CreateTtnButton({ orderId, locale, revision, locker, preferences
       if (!response.ok || !data.success) {
         const preflight = recovery.preflight[data.error as keyof typeof recovery.preflight];
         const details = data.missingFields?.length ? ` (${data.missingFields.join(", ")})` : "";
-        toast.error(preflight ?? (data.error === NP_WAYBILL_REVIEW ? copy.review : data.missingFields?.length ? copy.details + details : copy.failed));
+        const carrierErrors = Array.isArray(data.errorCodes) ? data.errorCodes.flatMap((code: unknown) =>
+          typeof code === "string" && Object.hasOwn(recovery.carrierErrors, code) ?
+            [recovery.carrierErrors[code as keyof typeof recovery.carrierErrors]] : []) : [];
+        const message = preflight ?? (data.error === NP_WAYBILL_REVIEW ? copy.review : data.missingFields?.length ? copy.details + details : copy.failed);
+        toast.error([...carrierErrors, message].join(" "));
         return;
       }
       toast.success(`${data.alreadyCreated ? copy.existing : copy.created} · ${data.ttn}`);

@@ -215,6 +215,8 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
                       allowManual={state === "legacy" && !order.novaPoshtaAttemptStartedAt && !order.novaPoshtaAttemptFinishedAt &&
                         order.novaPoshtaAttemptDetails === null}
                       allowLookup={state !== "legacy" || readServerEnv("NP_LEGACY_SENDER_PROFILE_CONFIRMED") === "1"}
+                      documentReturned={attempt.success && Boolean(attempt.data.observedTtn || attempt.data.observedRef ||
+                        attempt.data.diagnostic?.documentIdentifiersReturned)}
                       attemptId={order.novaPoshtaAttemptId} observedTtn={attempt.success ? attempt.data.observedTtn : undefined} />}
                 </>}
                 {preferences && <CreateTtnButton key={order.recipientRevision} orderId={order.id} locale={locale} revision={order.recipientRevision}
