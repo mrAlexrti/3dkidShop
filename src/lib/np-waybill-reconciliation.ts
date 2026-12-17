@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Order } from "@prisma/client";
 import { lookupNovaPoshtaWaybill } from "@/lib/novaposhta";
+import { isProviderRef } from "@/lib/np-warehouse-types";
 import { carrierDate, legacyDocumentAssociation, normalizeNovaPoshtaPhone } from "@/lib/np-waybill-request";
 
 const associationSchema = z.object({
@@ -40,6 +41,25 @@ function parseCarrierDay(value: string) {
   return Number.isFinite(date.getTime()) && date.toISOString().startsWith(value) ? date : null;
 }
 
+function matchesCarrierReference(
+  rows: Record<string, unknown>[], expected: string, legacyField: string, ...referenceFields: string[]
+) {
+  if (!isProviderRef(expected)) return false;
+  const expectedRef = expected.toLowerCase();
+  let matched = false;
+  for (const row of rows) {
+    // The original field may now contain display text. A UUID there is still evidence.
+    const candidates = referenceFields.filter(field => Object.hasOwn(row, field)).map(field => row[field]);
+    const legacy = row[legacyField];
+    if (isProviderRef(legacy)) candidates.push(legacy);
+    for (const ref of candidates) {
+      if (!isProviderRef(ref) || ref.toLowerCase() !== expectedRef) return false;
+      matched = true;
+    }
+  }
+  return matched;
+}
+
 export async function verifyExistingWaybill(order: Order, ttn: string, day: string, page: number) {
   const date = parseCarrierDay(day);
   const earliest = order.novaPoshtaAttemptStartedAt ?? order.createdAt;
@@ -55,18 +75,24 @@ export async function verifyExistingWaybill(order: Order, ttn: string, day: stri
 
   const found = await lookupNovaPoshtaWaybill(ttn, date, page);
   if (found.kind !== "found") return found;
-  const { row } = found;
+  const { row, referenceRows } = found;
+  if (evidence?.observedRef && evidence.observedRef.toLowerCase() !== found.ref) {
+    return { kind: "unverified" as const };
+  }
   const phone = row.RecipientsPhone ?? row.RecipientPhone;
   const name = row.RecipientContactName ?? row.RecipientContactPerson ?? row.RecipientName;
   const shipmentDate = row.EWDateCreated;
   const state = row.StateName;
   const barcodeMatch = row.InfoRegClientBarcodes === expected.barcode ||
-    (evidence?.observedTtn === ttn && evidence.observedRef === found.ref);
+    (evidence?.observedTtn === ttn && evidence.observedRef?.toLowerCase() === found.ref);
 
   if (
     (expected.barcode && !barcodeMatch) || row.Description !== expected.description ||
-    row.Sender !== expected.sender || row.CitySender !== expected.senderCity || row.SenderAddress !== expected.senderAddress ||
-    row.CityRecipient !== order.novaPoshtaCityRef || row.RecipientAddress !== order.novaPoshtaBranchRef ||
+    !matchesCarrierReference(referenceRows, expected.sender, "Sender", "SenderRef") ||
+    !matchesCarrierReference(referenceRows, expected.senderCity, "CitySender", "CitySenderRef") ||
+    !matchesCarrierReference(referenceRows, expected.senderAddress, "SenderAddress", "SenderAddressRef") ||
+    !matchesCarrierReference(referenceRows, order.novaPoshtaCityRef, "CityRecipient", "CityRecipientRef") ||
+    !matchesCarrierReference(referenceRows, order.novaPoshtaBranchRef, "RecipientAddress", "RecipientAddressRef", "RecipientWarehouseRef") ||
     typeof phone !== "string" || !/^380\d{9}$/.test(normalizeNovaPoshtaPhone(phone)) ||
     normalizeNovaPoshtaPhone(phone) !== normalizeNovaPoshtaPhone(order.customerPhone) ||
     typeof name !== "string" || !name.trim() || normalizedName(name) !== normalizedName(order.customerName) ||

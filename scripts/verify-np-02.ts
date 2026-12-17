@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import type { Order } from "@prisma/client";
 import { createNovaPoshtaWaybill } from "../src/lib/novaposhta";
+import { verifyExistingWaybill } from "../src/lib/np-waybill-reconciliation";
 import { prepareNovaPoshtaWaybill, type NovaPoshtaOrderInput } from "../src/lib/np-waybill-request";
 
 const branchRef = "2bb8cee8-e1c2-11e3-8c4a-0050568002cf";
@@ -97,5 +99,94 @@ async function testProvider() {
     globalThis.fetch = original;
   }
 }
-testProvider().then(() => console.log("PASS NP-02E four payload combinations, disabled origin routes and locker COD gates, measured packaging, and response sanitization."))
+async function testReconciliation() {
+  const ttn = "59000000000000";
+  const ref = "4a92b200-ec48-461d-8462-5fd9cb035783";
+  const otherRef = "2eb90139-2ac5-43bd-8464-6937cd07ac32";
+  const order = {
+    ...base, createdAt: new Date("2026-01-01T08:00:00Z"), novaPoshtaAttemptStartedAt: null,
+    novaPoshtaAttemptId: null, novaPoshtaAttemptDetails: null,
+  } as unknown as Order;
+  const legacy = {
+    IntDocNumber: ttn, Ref: ref, Description: `3D printed goods ${order.number}`,
+    Sender: branchRef, CitySender: cityRef, SenderAddress: branchRef,
+    CityRecipient: cityRef, RecipientAddress: lockerRef,
+    RecipientContactName: base.customerName, RecipientsPhone: base.customerPhone,
+    PayerType: "Recipient", PaymentMethod: "Cash", Cost: "275.00", Redelivery: "0",
+    AfterpaymentOnGoodsCost: "0", EWDateCreated: "01.01.2026 12:00:00", StateName: "Created",
+  };
+  const explicit = {
+    ...legacy, Sender: "Synthetic account", CitySender: "Sender city", SenderAddress: "Branch 2",
+    CityRecipient: "Recipient city", RecipientAddress: "Locker 47081",
+    SenderRef: branchRef.toUpperCase(), CitySenderRef: cityRef, SenderAddressRef: branchRef,
+    CityRecipientRef: cityRef, RecipientAddressRef: lockerRef,
+  };
+  let list: Record<string, unknown> = { IntDocNumber: ttn, Ref: ref };
+  let detail: Record<string, unknown> = explicit;
+  const original = globalThis.fetch;
+  try {
+    process.env.NP_DESCRIPTION = "3D printed goods";
+    process.env.NP_LEGACY_SENDER_PROFILE_CONFIRMED = "1";
+    globalThis.fetch = async (input, init) => {
+      assert.equal(input, "https://api.novaposhta.ua/v2.0/json/");
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.apiKey, mockKey);
+      assert.equal(body.modelName, "InternetDocument");
+      assert.ok(["getDocumentList", "getDocument"].includes(body.calledMethod));
+      return Response.json({ success: true, data: [body.calledMethod === "getDocumentList" ? list : detail] });
+    };
+    const check = (target = order) => verifyExistingWaybill(target, ttn, "2026-01-01", 1);
+    const verified = { kind: "verified", ttn, ref };
+    assert.deepEqual(await check(), verified, "display values and explicit references");
+    detail = legacy;
+    assert.deepEqual(await check(), verified, "legacy UUID-only fields");
+    for (const field of ["SenderRef", "CitySenderRef", "SenderAddressRef", "CityRecipientRef", "RecipientAddressRef"]) {
+      detail = { ...explicit, [field]: otherRef };
+      assert.equal((await check()).kind, "unverified", `mismatched ${field}`);
+      detail = { ...explicit };
+      delete detail[field];
+      assert.equal((await check()).kind, "unverified", `missing ${field}`);
+    }
+    detail = { ...explicit, RecipientAddressRef: lockerRef, RecipientWarehouseRef: lockerRef };
+    assert.deepEqual(await check(), verified, "consistent warehouse aliases");
+    detail = { ...explicit, RecipientAddressRef: undefined, RecipientWarehouseRef: lockerRef };
+    assert.deepEqual(await check(), verified, "warehouse reference alone");
+    for (const invalid of [
+      { ...explicit, Sender: branchRef, SenderRef: null },
+      { ...explicit, SenderRef: "invalid-uuid" },
+      { ...explicit, Sender: otherRef },
+      { ...explicit, RecipientWarehouseRef: otherRef },
+      { ...explicit, Ref: otherRef },
+      { ...explicit, IntDocNumber: "59000000000001" },
+      { ...explicit, PayerType: "Sender" },
+      { ...explicit, AfterpaymentOnGoodsCost: "275" },
+      { ...explicit, RecipientsPhone: "380500000003" },
+      { ...explicit, StateName: "Cancelled" },
+    ]) {
+      detail = invalid;
+      assert.equal((await check()).kind, "unverified");
+    }
+    detail = explicit;
+    list = { ...list, SenderRef: otherRef };
+    assert.equal((await check()).kind, "unverified", "list/detail reference conflict");
+    list = { IntDocNumber: ttn, Ref: ref, SenderRef: branchRef };
+    const attempt = {
+      ...order, novaPoshtaAttemptId: "attempt-id", novaPoshtaAttemptDetails: {
+        association: { description: legacy.Description, barcode: "attempt-id", sender: branchRef, senderCity: cityRef,
+          senderAddress: branchRef, payer: "Recipient", payment: "Cash", declaredValue: "275.00", collection: "0.00", collectionMode: "none" },
+        observedTtn: ttn, observedRef: ref.toUpperCase(),
+      },
+    };
+    assert.deepEqual(await check(attempt), verified, "observed TTN/ref association");
+    attempt.novaPoshtaAttemptDetails.observedRef = otherRef;
+    detail = { ...explicit, InfoRegClientBarcodes: "attempt-id" };
+    assert.equal((await check(attempt)).kind, "unverified", "barcode cannot override a conflicting observed ref");
+    process.env.NP_LEGACY_SENDER_PROFILE_CONFIRMED = "";
+    assert.equal((await check()).kind, "unverified", "legacy sender confirmation is still required");
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+testProvider().then(testReconciliation).then(() => console.log("PASS NP-02E payload and diagnostic checks, and NP-02F carrier reference reconciliation."))
   .catch(error => { console.error(error); process.exitCode = 1; });

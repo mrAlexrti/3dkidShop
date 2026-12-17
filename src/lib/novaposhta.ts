@@ -227,7 +227,10 @@ export async function lookupNovaPoshtaWaybill(ttn: string, date: Date, page: num
     if (row?.IntDocNumber !== ttn || !isProviderRef(row.Ref) || row.Ref.toLowerCase() !== ref.toLowerCase()) {
       return { kind: "unverified" as const };
     }
-    return { kind: "found" as const, ttn, ref: ref.toLowerCase(), row: { ...matches[0], ...row } };
+    return {
+      kind: "found" as const, ttn, ref: ref.toLowerCase(),
+      row: { ...matches[0], ...row }, referenceRows: [matches[0], row],
+    };
   } catch {
     return { kind: "unavailable" as const };
   }
