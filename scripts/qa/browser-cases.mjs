@@ -470,6 +470,75 @@ export async function runCase(id, browser) {
     return pass("Authenticated bilingual admin controls used only stored references and fixture lookup methods. Full refund and exact COD changed confirmed collections once, delivered and mismatched COD did not, and repeats preserved history.");
   }
 
+  if (id === "NP-MANUAL-RECOVERY") {
+    const base = {
+      status: "PROCESSING", checkoutAcceptance: "ACCEPTED", customerName: "Synthetic Fixture",
+      customerPhone: "380501234567", shippingAddress: "Fixture locker", city: "Dnipro", postalCode: "47081",
+      novaPoshtaCityRef: "db5c88f0-391c-11dd-90d9-001a92567626", novaPoshtaBranchRef: "14e60d67-9082-11ef-98f8-d4f5ef0df2b9",
+      paymentMethod: "Monobank", paymentStatus: "PAID", paymentProvider: "mono", paidAt: new Date(),
+      deliveryMethod: "np_parcel_locker", total: 275, subtotal: 275, recipientRevision: 1,
+      novaPoshtaError: "NP_WAYBILL_REVIEW",
+    };
+    const make = (number, changes = {}) => db.order.create({ data: { ...base, number, ...changes } });
+    const legacy = await make("920701");
+    const existing = await make("920702", { novaPoshtaTtn: "99000000000702" });
+    const active = await make("920703", { novaPoshtaAttemptId: "00000000-0000-4000-8000-000000000703", novaPoshtaAttemptStartedAt: new Date() });
+    const finished = await make("920704", { novaPoshtaAttemptId: "00000000-0000-4000-8000-000000000704", novaPoshtaAttemptFinishedAt: new Date() });
+    const incomplete = await make("920705", { novaPoshtaAttemptStartedAt: new Date() });
+    const evidence = {
+      action: "unlock", evidenceSource: "manual", reason: "Checked the original shipment in the business cabinet.",
+      cabinetChecked: true, applicationRequestDrained: true, duplicateRiskAccepted: true,
+    };
+    const endpoint = row => `/api/admin/orders/${row.id}/recover-ttn`;
+    const body = (row, data = evidence) => JSON.stringify({ revision: row.recipientRevision, attemptId: row.novaPoshtaAttemptId, ...data });
+    const noAuth = await fetch(origin + endpoint(legacy), {method: "POST", headers: {origin, "Content-Type": "application/json"}, body: body(legacy)});
+    assert.equal(noAuth.status, 401);
+    await localized(1280, "en");
+    await admin();
+    const adminId = await evaluate("fetch('/api/auth/session').then(r => r.json()).then(session => session.user.id)");
+    assert.ok(adminId);
+    const recover = (row, data) => evaluate(`fetch(${JSON.stringify(endpoint(row))}, {method:'POST', headers:{'Content-Type':'application/json'}, body:${JSON.stringify(body(row, data))}}).then(r => r.status)`);
+    await go("/admin/orders/" + legacy.id);
+    assert.equal(await read('select[name="evidenceSource"] option[value="manual"]', "textContent"), "Manual administrator reconciliation");
+    await evaluate(`document.querySelector('select[name="evidenceSource"]').value = 'manual'; document.querySelector('select[name="evidenceSource"]').dispatchEvent(new Event('change', { bubbles:true }));`);
+    await waitFor('textarea[name="reason"]');
+    assert.equal(await evaluate(`!!document.querySelector('input[name="caseReference"], input[name="recordReference"], input[name="noPendingSave"]')`), false);
+    await textIncludes("I accept the residual risk of creating a duplicate waybill.", "#admin-content");
+    for (const field of ["cabinetChecked", "applicationRequestDrained", "duplicateRiskAccepted"]) {
+      assert.equal(await recover(legacy, { ...evidence, [field]: undefined }), 400);
+    }
+    assert.equal(await recover(legacy, { ...evidence, reason: "   none   " }), 400);
+    assert.equal(await recover(legacy, { ...evidence, noPendingSave: true }), 400);
+    for (const order of [existing, active, finished, incomplete]) assert.equal(await recover(order), 409);
+    await go("/admin/orders/" + finished.id);
+    await waitFor('select[name="evidenceSource"]');
+    assert.equal(await evaluate(`!!document.querySelector('select[name="evidenceSource"] option[value="manual"]')`), false);
+    await localized(390, "ua");
+    await go("/admin/orders/" + legacy.id);
+    assert.equal(await read('select[name="evidenceSource"] option[value="manual"]', "textContent"), "Ручна звірка адміністратором");
+    const started = Date.now();
+    assert.deepEqual((await Promise.all([recover(legacy), recover(legacy)])).sort(), [200, 409]);
+    const row = await db.order.findUniqueOrThrow({where: {id: legacy.id}});
+    assert.equal(row.recipientRevision, legacy.recipientRevision + 1);
+    assert.equal(row.novaPoshtaError, null);
+    assert.equal(row.novaPoshtaTtn, null);
+    assert.equal(row.novaPoshtaTtnRef, null);
+    assert.equal(row.novaPoshtaCreatedAt, null);
+    assert.equal(await db.orderWaybillAttempt.count({where: {orderId: legacy.id}}), 0);
+    const history = await db.orderWaybillRecovery.findMany();
+    assert.equal(history.length, 1);
+    assert.equal(history[0].orderId, legacy.id);
+    assert.equal(history[0].adminId, adminId);
+    assert.equal(history[0].action, "unlock");
+    assert.equal(history[0].attemptId, null);
+    assert.ok(history[0].createdAt.getTime() >= started);
+    const audited = { ...evidence };
+    delete audited.action;
+    assert.deepEqual(history[0].evidence, audited);
+    assert.equal(browser.currentMail().length, 0);
+    return pass("Bilingual legacy UI, authorization, acknowledgements, TTN and attempt guards, one concurrent unlock and one persisted audit. No shipment was created.");
+  }
+
   if (id === "NP-WAYBILL") {
     const directory = process.env.BATCH19_QA_DIRECTORY;
     const put = (scenario) => writeFileSync(join(directory, "np02-scenario.json"), JSON.stringify(scenario));

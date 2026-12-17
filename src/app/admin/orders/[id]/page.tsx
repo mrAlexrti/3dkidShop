@@ -212,6 +212,8 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
                   {state === "legacy" && readServerEnv("NP_LEGACY_RECOVERY_ENABLED") !== "1" && <p className="text-sm">{shipmentCopy.legacy}</p>}
                   {mayManageShipment && (state === "unknown" || (state === "legacy" && readServerEnv("NP_LEGACY_RECOVERY_ENABLED") === "1")) &&
                     <WaybillRecovery key={order.recipientRevision} orderId={order.id} locale={locale} revision={order.recipientRevision}
+                      allowManual={state === "legacy" && !order.novaPoshtaAttemptStartedAt && !order.novaPoshtaAttemptFinishedAt &&
+                        order.novaPoshtaAttemptDetails === null}
                       allowLookup={state !== "legacy" || readServerEnv("NP_LEGACY_SENDER_PROFILE_CONFIRMED") === "1"}
                       attemptId={order.novaPoshtaAttemptId} observedTtn={attempt.success ? attempt.data.observedTtn : undefined} />}
                 </>}

@@ -129,6 +129,7 @@ add("focused", "catalog", [
 ]);
 add("focused", "admin", [
   ["NP-WAYBILL", "NP-02", "Verify bilingual waybill recovery, claim concurrency, association checks and restricted audit writes."],
+  ["NP-MANUAL-RECOVERY", "NP-02", "Verify audited manual legacy recovery, required acknowledgements and concurrent unlock protection."],
   ["ADMIN-RECIPIENT", "FINAL-QA-FIX-04", "Verify bilingual recipient corrections, authorization, restricted audit storage and the mocked waybill claim."],
   ["ADMIN-FILTER", "QA-09/10", "Localize date field constraints and preserve the payment filters' server-side date range validation."],
   ["FINAL-RECONCILIATION", "FINAL-QA-FIX-01", "Reconcile a stored synthetic invoice and waybill from the bilingual order details using the restricted runtime role."],

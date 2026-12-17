@@ -15,7 +15,7 @@ const lookup = scope.extend({
   page: z.number().int().min(1).max(100),
 });
 const recoveryReference = z.string().min(3).max(64).regex(/^[A-Za-z0-9]+(?:[-/][A-Za-z0-9]+)+$/);
-const unlock = scope.extend({
+const carrierUnlock = scope.extend({
   action: z.literal("unlock"),
   cabinetChecked: z.literal(true),
   noPendingSave: z.literal(true),
@@ -26,6 +26,14 @@ const unlock = scope.extend({
   reason: z.enum(["confirmedNotCreated", "confirmedRejected"]),
 }).refine(data => data.evidenceSource === "support" ? Boolean(data.caseReference) :
   Boolean(data.recordReference && data.originalRequestMatched));
+const manualUnlock = scope.extend({
+  action: z.literal("unlock"),
+  evidenceSource: z.literal("manual"),
+  reason: z.string().trim().min(20).max(500).refine(reason => (reason.match(/\p{L}{2,}/gu) ?? []).length >= 3),
+  cabinetChecked: z.literal(true),
+  applicationRequestDrained: z.literal(true),
+  duplicateRiskAccepted: z.literal(true),
+}).strict();
 
 function reply(error: string, status: number) {
   return NextResponse.json({ success: false, error }, { status });
@@ -34,16 +42,19 @@ function reply(error: string, status: number) {
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const administrator = await shipmentAdministrator(request);
   if (typeof administrator !== "string") return administrator;
-  const input = z.union([lookup, unlock]).safeParse(await request.json().catch(() => null));
+  const input = z.union([lookup, carrierUnlock, manualUnlock]).safeParse(await request.json().catch(() => null));
   if (!input.success) return reply("invalidEvidence", 400);
   const { id } = await params;
   const data = input.data;
   const order = await prisma.order.findUnique({ where: { id }, include: { items: true } });
   if (!order) return reply("stale", 404);
   const state = shipmentState(order);
+  const manual = data.action === "unlock" && data.evidenceSource === "manual";
   if (order.novaPoshtaError !== NP_WAYBILL_REVIEW || (state !== "legacy" && state !== "unknown") ||
       (state === "legacy" && readServerEnv("NP_LEGACY_RECOVERY_ENABLED") !== "1") ||
-      !canCreateShipment(order) || order.recipientRevision !== data.revision || order.novaPoshtaAttemptId !== data.attemptId) {
+      (manual && (state !== "legacy" || order.novaPoshtaAttemptStartedAt || order.novaPoshtaAttemptFinishedAt ||
+        order.novaPoshtaAttemptDetails !== null)) || !canCreateShipment(order) ||
+      order.recipientRevision !== data.revision || order.novaPoshtaAttemptId !== data.attemptId) {
     return reply("stale", 409);
   }
 
@@ -62,17 +73,23 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   try {
     const applied = await prisma.$transaction(async (tx) => {
       const updated = await tx.order.updateMany({
-        where: shipmentSnapshot(order),
+        where: { ...shipmentSnapshot(order), ...(manual ? {
+          novaPoshtaAttemptStartedAt: null, novaPoshtaAttemptDetails: { equals: Prisma.DbNull },
+        } : {}) },
         data: fields ?? { novaPoshtaError: null, recipientRevision: { increment: 1 } },
       });
       if (updated.count !== 1) return false;
       await tx.orderWaybillRecovery.createMany({ data: [{
         orderId: id, adminId: administrator, action: data.action, attemptId: order.novaPoshtaAttemptId,
-        evidence: data.action === "unlock" ? {
+        evidence: data.action !== "unlock" ? { ttn: data.ttn, ref: document?.ref, day: data.day, page: data.page } :
+          data.evidenceSource === "manual" ? {
+            evidenceSource: data.evidenceSource, reason: data.reason, cabinetChecked: data.cabinetChecked,
+            applicationRequestDrained: data.applicationRequestDrained, duplicateRiskAccepted: data.duplicateRiskAccepted,
+          } : {
           evidenceSource: data.evidenceSource, reason: data.reason, cabinetChecked: true, noPendingSave: true,
           ...(data.evidenceSource === "support" ? { caseReference: data.caseReference } :
             { recordReference: data.recordReference, originalRequestMatched: true }),
-        } : { ttn: data.ttn, ref: document?.ref, day: data.day, page: data.page },
+        },
       }] });
       return true;
     });

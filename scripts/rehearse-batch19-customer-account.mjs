@@ -68,6 +68,7 @@ if (qaCases.includes("NP-WAYBILL") || qaCases.includes("ADMIN-RECIPIENT")) {
   });
 }
 if (qaCases.includes("NP-WAYBILL")) env.BATCH19_WAYBILL_FIXTURE = "1";
+if (qaCases.includes("NP-MANUAL-RECOVERY")) env.NP_LEGACY_RECOVERY_ENABLED = "1";
 if (qaCases.includes("ADMIN-RECIPIENT")) env.BATCH19_RECIPIENT_FIXTURE = "1";
 if (qaCases.some(id => ["ADMIN-RECIPIENT", "NP-WAYBILL"].includes(id)) && !qaCases.includes("NOTIFICATION-FINAL")) {
   Object.assign(env, {
